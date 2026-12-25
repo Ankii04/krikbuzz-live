@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: scores
+      mountPath: /data
+      sizeGB: 10

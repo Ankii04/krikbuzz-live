@@ -1,0 +1,6 @@
+.git
+*.db*
+.env*
+media
+__pycache__
+*.lockfile
