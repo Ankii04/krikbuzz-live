@@ -10,13 +10,23 @@ with sync_playwright() as p:
         viewport={"width": 1280, "height": 900}, record_video_dir="media"
     )
     page = ctx.new_page()
-    page.on("pageerror", lambda e: print("JS error", e))
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(os.getenv("BASE", "http://127.0.0.1:8080"))
     page.wait_for_selector("#feed .row", timeout=6000)
     page.wait_for_timeout(3000)
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.id") == "login"
     assert page.get_by_label("Question").count() == 1
+    page.evaluate("""() => {
+        if (document.getElementById('voice').hidden) return
+        const proto=(window.SpeechRecognition || window.webkitSpeechRecognition).prototype
+        proto.start=function(){this.onresult({results:[[{transcript:'Top scorer'}]]});this.onend()}
+    }""")
+    if page.locator("#voice").is_visible():
+        page.click("#voice")
+        page.wait_for_selector("#answer:text-matches('#')")
+        print("Voice routing OK with simulated recognition")
     page.click(".chip")
     page.wait_for_selector("#answer:text-matches('#')")
     page.screenshot(path="media/desktop.png")
@@ -39,13 +49,21 @@ with sync_playwright() as p:
     page.wait_for_timeout(2500)
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.screenshot(path="media/mobile.png", full_page=True)
+    page.evaluate("navigator.serviceWorker.ready.then(()=>true)")
     ctx.set_offline(True)
     page.reload()
     page.wait_for_selector("#feed .row")
+    page.click("text=Scorecard")
+    page.wait_for_selector("#card table")
+    page.wait_for_selector("#status:has-text('Offline')")
+    old = page.locator("#feed small").first.inner_text()
     page.wait_for_timeout(3000)
     ctx.set_offline(False)
     page.wait_for_selector("#status:has-text('Live')", timeout=8000)
     page.wait_for_timeout(2500)
+    page.click("text=Live feed")
+    assert old != page.locator("#feed small").first.inner_text()
+    assert not errors, errors
     print("Browser journey OK")
     ctx.close()
     page.video.save_as("media/demo.webm")

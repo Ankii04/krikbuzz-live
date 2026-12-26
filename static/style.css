@@ -361,3 +361,58 @@ td {
         font-size: 14px
     }
 }
+
+.actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 12px 0 4px
+}
+
+.chipAlt {
+    font-size: 13px;
+    padding: 7px 10px;
+    color: #12584b;
+    background: #eff9f5
+}
+
+.sr {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%)
+}
+
+#summary ul {
+    padding-left: 18px
+}
+
+#summary li {
+    margin: 8px 0
+}
+
+#log:empty:before {
+    content: 'Start the conversation with a match observation.';
+    color: #506478
+}
+
+#privacy {
+    display: block;
+    font-size: 12px
+}
+
+button:disabled {
+    opacity: .6;
+    cursor: default
+}
+
+@media(max-width:370px) {
+    nav button {
+        padding: 8px 4px
+    }
+
+    #status {
+        letter-spacing: 0
+    }
+}

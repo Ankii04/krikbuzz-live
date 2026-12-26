@@ -67,6 +67,7 @@ $('auth').onsubmit = async e => {
 all('nav button').forEach((b, i) => b.onclick = () => {
     all('nav button').forEach((x, j) => {
         x.classList.toggle('on', i === j);
+        x.setAttribute('aria-pressed', i === j);
         $(['feed', 'card', 'chat'][j]).hidden = i !== j
     })
 })
@@ -96,11 +97,15 @@ function scorecard(rows) {
         stands[stands.length - 1] += x.totalRuns;
         if (x.wicket) stands.push(0)
     }
+    const keepFocus = document.activeElement === $('switch')
     $('card').innerHTML = '<button id="switch">' + (previous ? 'Latest innings' : 'Previous innings') + '</button><h3>' + r.team + ' · ' + r.score + '/' + r.wickets + '</h3>' +
         table('batter', 'Batting R B 4s 6s', a => [sum(a, 'batterRuns'), a.filter(x => x.extraType !== 'wide').length, ...[4, 6].map(n => a.filter(x => x.batterRuns === n).length)]) +
         '<p>Extras ' + sum(rows, 'extraRuns') + '</p>' + table('bowler', 'Bowling O R W', a => [Math.floor(sum(a, 'legal') / 6) + '.' + sum(a, 'legal') % 6, sum(a.filter(x => !['bye', 'leg-bye'].includes(x.extraType)), 'totalRuns'), sum(a, 'wicket')]) +
         '<h3>Fall of wickets</h3>' + (rows.filter(x => x.wicket).map(x => x.score + '/' + x.wickets + ' · ' + x.batter + ' (' + x.overs + ')').join('<br>') || 'None yet') + '<h3>Partnerships</h3>' + stands.join(' / ') + ' runs'
     $('switch').disabled = !balls.some(x => x.innings === last().innings - 1)
+    if (keepFocus) $('switch').focus({
+        preventScroll: true
+    })
     $('switch').onclick = () => {
         previous = !previous;
         render();
@@ -120,7 +125,7 @@ function render() {
     let feed = $('feed'),
         old = feed.scrollHeight,
         offset = feed.scrollTop
-    feed.innerHTML = balls.slice(-12).reverse().map(x => '<div class="row"><small>' + (x.over - 1) + '.' + x.delivery + '<br>#' + x.seq + '</small>' + badge(x) + '<div>' + (x.commentary || x.bowler + ' to ' + x.batter + ' · ' + (x.wicket ? 'Wicket' : x.totalRuns + ' runs')) + (x.complete ? '<br><small>End of over ' + x.over + ' · ' + x.overRuns + ' runs</small>' : '') + '</div></div>').join('')
+    feed.innerHTML = balls.slice(-12).reverse().map(x => '<div class="row"><small>' + (x.over - 1) + '.' + x.delivery + '<br>#' + x.seq + '</small>' + badge(x) + '<div>' + (x.commentary ? esc(x.commentary) : x.bowler + ' to ' + x.batter + ' · ' + (x.wicket ? 'Wicket' : x.totalRuns + ' runs')) + (x.complete ? '<br><small>End of over ' + x.over + ' · ' + x.overRuns + ' runs</small>' : '') + '</div></div>').join('')
     if (offset) feed.scrollTop = offset + feed.scrollHeight - old
     scorecard(balls.filter(x => x.innings === r.innings - Number(previous)))
     next = r.end || r.over === 10 ? {
@@ -130,7 +135,7 @@ function render() {
         innings: r.innings,
         over: r.over + 1
     }
-    $('next').textContent = 'Innings ' + next.innings + ' · Over ' + next.over + ' · Locks on first ball'
+    $('next').textContent = 'Match ' + Math.ceil(next.innings / 2) + ' · Innings ' + (next.innings % 2 || 2) + ' · Over ' + next.over + ' · Locks on first ball'
     $('pick').textContent = sessionStorage[user?.user.id + JSON.stringify(next)] || ''
     localStorage.balls = JSON.stringify(balls)
 }
@@ -158,6 +163,7 @@ function chat(x) {
     row.className = 'row';
     row.textContent = x.name + ' · ' + x.text;
     $('log').append(row);
+    if ($('log').children.length > 100) $('log').firstChild.remove()
     $('log').scrollTop = $('log').scrollHeight
 }
 for (const id of ['ask', 'talk']) $(id).onsubmit = async e => {
@@ -191,6 +197,8 @@ function retry() {
 async function start() {
     try {
         const [m] = await request('/api/matches')
+        showSummary(m.summary)
+        $('privacy').textContent = m.ai ? 'Display names, chat and questions may be processed by Groq.' : 'Local commentary and match statistics'
         $('log').replaceChildren();
         m.chat.forEach(chat)
         if (!last() || last().seq > m.state.seq) {
@@ -199,6 +207,7 @@ async function start() {
         }
         $('status').textContent = 'Catching up'
         const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?matchId=demo&since=' + last().seq)
+        liveSocket = ws
         ws.onclose = retry
         ws.onmessage = ({
             data
@@ -206,6 +215,7 @@ async function start() {
             const x = JSON.parse(data)
             if (x.type === 'ready') {
                 connected = true;
+                setupPush(m.pushKey).catch(error);
                 $('status').textContent = '● Live'
                 request(base + 'leaderboard').then(v => board(v.leaderboard)).catch(error)
                 request(base + 'balls?since=' + Math.max(0, last().seq - 14)).then(v => {
@@ -232,9 +242,70 @@ async function start() {
             }
             if (x.type === 'leaderboard') board(x.leaderboard)
             if (x.type === 'chat') chat(x)
+            if (x.type === 'summary') showSummary(x)
+            if (x.type === 'alerts') {
+                if (x.error) return error(new Error(x.error))
+                $('alerts').textContent = x.enabled ? 'Turn alerts off' : 'Wicket alerts'
+            }
         }
     } catch (e) {
         retry()
+    }
+}
+let liveSocket
+
+function showSummary(summary) {
+    if (!summary) return
+    $('summary').hidden = false
+    $('summary').innerHTML = '<h2>Last innings · ' + esc(summary.score) + '</h2><small>' + esc(summary.team) + ' · Match ' + Math.ceil(summary.innings / 2) + '</small><ul>' + summary.highlights.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>'
+}
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+if (Speech && window.isSecureContext) {
+    $('voice').hidden = false
+    $('voice').onclick = () => {
+        const rec = new Speech()
+        rec.lang = 'en-IN'
+        rec.onstart = () => {
+            $('voice').textContent = 'Listening…';
+            $('voice').disabled = true
+        }
+        rec.onend = () => {
+            $('voice').textContent = 'Voice question';
+            $('voice').disabled = false
+        }
+        rec.onerror = () => error(new Error('Voice input unavailable. Type your question instead.'))
+        rec.onresult = e => {
+            $('ask').firstElementChild.value = e.results[0][0].transcript
+            $('ask').requestSubmit()
+        }
+        rec.start()
+    }
+}
+async function setupPush(key) {
+    if (!key || !('PushManager' in window) || !('serviceWorker' in navigator) || !window.isSecureContext) return
+    const reg = await navigator.serviceWorker.ready
+    const manager = reg.pushManager
+    $('alerts').hidden = false
+    $('alerts').textContent = await manager.getSubscription() ? 'Turn alerts off' : 'Wicket alerts'
+    $('alerts').onclick = async () => {
+        if (!user) return dialog.showModal()
+        try {
+            if (!connected) throw Error('Wait for the match to reconnect.')
+            const old = await manager.getSubscription()
+            const sub = old || await manager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: key
+            })
+            liveSocket.send(JSON.stringify({
+                type: 'alerts',
+                token: user.token,
+                enabled: !old,
+                subscription: sub.toJSON()
+            }))
+            if (old) await old.unsubscribe()
+        } catch (e) {
+            error(e)
+        }
     }
 }
 render();
