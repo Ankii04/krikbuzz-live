@@ -2,18 +2,20 @@ services:
   - type: web
     name: krikbuzz-live
     runtime: docker
-    plan: starter
+    plan: free
+    region: singapore
     healthCheckPath: /api/health
     envVars:
-      - key: AI_KEY
-        sync: false
       - key: AI_MODEL
         value: openai/gpt-oss-20b
       - key: AI_URL
         value: https://api.groq.com/openai/v1/chat/completions
-      - key: DB_PATH
-        value: /data/match.db
-    disk:
-      name: scores
-      mountPath: /data
-      sizeGB: 10
+      - key: DATABASE_URL
+        fromDatabase:
+          name: krikbuzz-data
+          property: connectionString
+databases:
+  - name: krikbuzz-data
+    plan: free
+    region: singapore
+    ipAllowList: []

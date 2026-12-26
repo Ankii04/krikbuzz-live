@@ -88,7 +88,7 @@ def register(db, uid, sub, enabled):
             ):
                 return False
             db.execute(
-                "INSERT OR IGNORE INTO subscriptions VALUES(?,?,?)",
+                "INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(endpoint) DO NOTHING",
                 (endpoint, uid, json.dumps(sub)),
             )
     return True

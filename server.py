@@ -10,7 +10,8 @@ import sqlite3
 import sys
 import time
 from aiohttp import web, ClientSession
-from cricket import delivery, points, BUCKETS
+from cricket import delivery, BUCKETS
+from database import pack, unpack, local, Postgres
 from companion import ask, commentary, blocked, highlights
 from provider import status
 
@@ -54,9 +55,9 @@ def one(sql, *args):
     return db.execute(sql, args).fetchone()
 
 
-def history(since, limit=-1):
+def history(since, limit=2147483647):
     return [
-        dict(json.loads(data), commentary=line)
+        dict(unpack(data), commentary=line)
         for data, line in db.execute(
             "SELECT data,line FROM balls WHERE seq>? ORDER BY seq LIMIT ?",
             (since, limit),
@@ -69,7 +70,7 @@ def board():
         dict(userId=i, name=name, points=p, played=n)
         for i, name, p, n in db.execute(
             """SELECT uid,name,coalesce(sum(points),0),count(points) FROM picks JOIN users ON uid=users.id
-        GROUP BY uid ORDER BY 3 DESC,uid"""
+        GROUP BY uid,name ORDER BY 3 DESC,uid"""
         )
     ]
 
@@ -88,17 +89,29 @@ def publish(event):
 def tick():
     global last
     with db:
-        db.execute("BEGIN IMMEDIATE")
+        if isinstance(db, Postgres):
+            db.execute("SELECT pg_advisory_xact_lock(20261227)")
+            latest = one("SELECT data FROM balls ORDER BY seq DESC LIMIT 1")
+            if latest and unpack(latest[0])["seq"] > last.get("seq", 0):
+                for event in history(last.get("seq", 0), 1000):
+                    last = event
+                    publish(event)
+                return last
+        else:
+            db.execute("BEGIN IMMEDIATE")
         r = delivery(last)
-        db.execute("INSERT INTO balls(seq,data) VALUES(?,?)", (r["seq"], json.dumps(r)))
+        db.execute(
+            "INSERT INTO balls(seq,data,innings) VALUES(?,?,?)",
+            (r["seq"], pack(r), r["innings"]),
+        )
         if r["end"]:
             db.execute(
-                "DELETE FROM picks WHERE innings=? AND over>?",
+                'DELETE FROM picks WHERE innings=? AND "over">?',
                 (r["innings"], r["over"]),
             )
         if r["complete"] or r["end"]:
             db.execute(
-                "UPDATE picks SET points=award(bucket,?) WHERE innings=? AND over=?",
+                'UPDATE picks SET points=award(bucket,?) WHERE innings=? AND "over"=?',
                 (r["overRuns"], r["innings"], r["over"]),
             )
     last = r
@@ -126,7 +139,7 @@ async def worker():
             wake.clear()
             await wake.wait()
             continue
-        r = json.loads(row[0])
+        r = unpack(row[0])
         line = await commentary(session, r)
         with db:
             db.execute("UPDATE balls SET line=? WHERE seq=?", (line, r["seq"]))
@@ -136,9 +149,9 @@ async def worker():
 
 def innings_rows(number):
     return [
-        json.loads(row[0])
+        unpack(row[0])
         for row in db.execute(
-            "SELECT data FROM balls WHERE json_extract(data,'$.innings')=? ORDER BY seq",
+            "SELECT data FROM balls WHERE innings=? ORDER BY seq",
             (number,),
         )
     ]
@@ -153,7 +166,10 @@ async def summarize():
             continue
         event = await highlights(session, innings_rows(number))
         with db:
-            db.execute("INSERT INTO summaries VALUES(?,?)", (number, json.dumps(event)))
+            db.execute(
+                "INSERT INTO summaries VALUES(?,?) ON CONFLICT(innings) DO NOTHING",
+                (number, json.dumps(event)),
+            )
         publish(event)
         await asyncio.sleep(0)
 
@@ -197,12 +213,11 @@ def exclusive(path):
 async def lifetime(app):
     global db, last, session, wake, summaries, login_slots, wickets, push_key
     path = os.getenv("DB_PATH", "match.db")
-    guard = exclusive(path) if path != ":memory:" else None
-    db = sqlite3.connect(path)
-    db.executescript((ROOT / "schema.sql").read_text())
-    db.create_function("award", 2, points)
+    url = os.getenv("DATABASE_URL") if path != ":memory:" else None
+    guard = exclusive(path) if not url and path != ":memory:" else None
+    db = Postgres(url) if url else local(path)
     row = one("SELECT data FROM balls ORDER BY seq DESC LIMIT 1")
-    last = json.loads(row[0]) if row else {}
+    last = unpack(row[0]) if row else {}
     wickets = asyncio.Queue(100)
     push_key, secret = alerts.setup(db)
     wake = asyncio.Event()
@@ -332,9 +347,9 @@ async def auth(data, signup):
             role = "fan"
             try:
                 uid = db.execute(
-                    "INSERT INTO users(email,name,hash,role) VALUES(?,?,?,?)",
+                    "INSERT INTO users(email,name,hash,role) VALUES(?,?,?,?) RETURNING id",
                     (email, name, digest, role),
-                ).lastrowid
+                ).fetchone()[0]
             except sqlite3.IntegrityError:
                 check(False, 409, "Email already registered")
         else:

@@ -18,7 +18,9 @@ from cricket import delivery
 
 class Release(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, AI_KEY="", DB_PATH=":memory:")
+        self.env = patch.dict(
+            os.environ, AI_KEY="", DB_PATH=":memory:", DATABASE_URL=""
+        )
         self.env.start()
         self.addCleanup(self.env.stop)
         provider.attempts.clear()
