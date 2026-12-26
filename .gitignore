@@ -4,3 +4,5 @@
 __pycache__/
 .venv/
 *.lockfile
+
+media/page@*.webm

@@ -56,7 +56,7 @@ flowchart TD
   Ball --> Commit --> Broadcast
   Commit --> Pending[Pending commentary]
   Pending --> Trigram[Generate from constrained vocabulary]
-  Trigram --> Choice[Optional model selects validated line]
+  Trigram --> Choice[Use validated Groq pattern or local fallback]
   Choice --> Store --> Update[Commentary frame]
   Chat --> Filter[Rate and duplicate checks]
   Filter --> Classifier[Local lexical classifier and rules]
@@ -64,7 +64,7 @@ flowchart TD
   Moderation --> Accept[Store allowed chat only]
 ```
 
-Ask uses a closed grammar, never user SQL. Every supported answer is computed in Python, with the innings and inclusive evidence range. Ties return the first joint leader. Last five uses up to five completed overs. No completed over, unavailable chase target or unknown question returns a refusal. A small trigram model learns transitions from five original lines. Generation must include each role and event once. Optional provider output must equal a candidate exactly. Two attempts, each with a 950 ms timeout, bound external waits. The worker runs independently. Moderation uses lexical rules and token likelihood ratios from small labeled word lists. It falls back to local screening on remote errors. It can miss obfuscation and misread banter. Evaluate more languages and measure false positives before general release.
+Ask maps questions to a closed set of statistics. Groq can classify paraphrases with matching subject keywords. An exact grammar takes precedence. User SQL is never accepted. Every supported answer is computed in Python, with the innings and inclusive evidence range. Ties return the first joint leader. Last five uses up to five completed overs. No completed over, unavailable chase target or unknown question returns a refusal. A small trigram model learns transitions from five original lines. Generation must include each role and event once. Groq generates a restricted three-slot commentary pattern. The validator checks syntax before caching by outcome for 30 minutes. Every event is rendered separately from its own recorded facts. Two attempts with a 1.7 s timeout, 24 requests per rolling minute and a provider cooldown bound external work. The worker runs independently. Moderation uses lexical rules and token likelihood ratios from small labeled word lists. It falls back to local screening on remote errors. It can miss obfuscation and misread banter. Evaluate more languages and measure false positives before general release.
 
 ## What breaks first at 100,000 fans?
 
@@ -78,3 +78,8 @@ Estimate only. At 64 KiB per idle socket and 1 KiB combined delivery and comment
 |100,000|6250|40.69|
 
 File descriptors, per-socket serialization, event-loop fan-out and slow clients are likely limits before ordinary score writes. A reconnect storm changes the bottleneck to reads and egress. Measure queue depth, event-loop lag, p99 commit-to-receipt time and open descriptors. Pre-serialize once per event, page replay and cap outbound bytes. Move history to Postgres with a match/seq index and one elected writer. Use an outbox to publish committed sequence hints via Redis to sharded gateways. Re-read gaps from storage after subscription loss. Keep chat quotas atomic across gateways and isolate model workers. Redis alone cannot recover missed events.
+
+
+## Notifications and innings recap
+
+Each finished innings gets one summaries row. A separate worker recovers from the last completed summary and ranks verified facts. The browser shows the latest three. The signing table holds a per-database VAPID keypair. Logged-in fans can enroll browser subscriptions through the existing socket. The push worker only targets supported HTTPS push providers, drops expired endpoints and avoids blocking the score loop. Delivery is best effort. The queue is in memory. The voice button appears on secure browsers with the speech API and submits the transcript through the standard Ask path. Speech processing depends on browser permissions and provider availability.
