@@ -6,7 +6,7 @@ A continuous simulated T10 between Mumbai Tide and Delhi Fire. Open the match im
 
 ![Live match centre](media/desktop.png)
 
-[Deploy to Render](https://render.com/deploy?repo=https://github.com/Ankii04/krikbuzz-live) · Paid Starter service with a persistent disk. Supply AI_KEY privately during initial setup.
+[Deploy to Render](https://render.com/deploy?repo=https://github.com/Ankii04/krikbuzz-live) · Free web service and Free PostgreSQL in Singapore. Add AI_KEY privately in the service environment after setup. Free PostgreSQL expires after 30 days.
 
 ## Test logins
 
@@ -93,11 +93,13 @@ The expected automated checks above are inferred from the brief. Redis and three
 
 ## Deploy one persistent service
 
-The checked-in Render Blueprint requests paid compute and a 10 GB disk. Review charges before deploying. Connect this repository through Blueprints, select render.yaml and confirm a single Docker web service with /data mounted and health path /api/health. Alternatively use Railway with the same Dockerfile, one replica, a volume mounted at /data, public HTTPS networking and sleeping disabled. Never use an ephemeral filesystem. [Render disk behavior](https://render.com/docs/disks) and [free instance limitations](https://render.com/docs/free).
+The Blueprint creates a free Docker web service and a private free PostgreSQL database. DATABASE_URL comes from the database connectionString. Use one web instance. PostgreSQL stores persistent application data. Local development uses SQLite unless DATABASE_URL is set. Set the AI_KEY secret on the web service from [Groq Console](https://console.groq.com/keys). The Blueprint configures the model and endpoint. Never share keys in chat or Git.
 
-Create a key in the [Groq console](https://console.groq.com/keys). Supply AI_KEY as a Render secret. The Blueprint sets AI_MODEL, AI_URL and DB_PATH. For an existing deployment add the secret manually in Environment. Review usage limits and charges. Never paste the key into source, chat or logs. Restrict persistent disk and backup access because they contain hashed passwords, push capabilities and the signing key.
+**Free hosting limits.** [Render Free](https://render.com/docs/free) sleeps after 15 minutes without inbound traffic. The simulator pauses during sleep and resumes at the next sequence on wake. Free instance hours are shared across the workspace. Cold starts and downtime can affect evaluation. The free database expires in 30 days and cannot cover the entire review window on its own.
 
-Before submission check health, capture seq, wait five seconds, check advancement, restart and verify seq increased. Run load.py against the HTTPS origin. Confirm WSS upgrades and offline recovery. Monitor sequence freshness separately from HTTP health, disk usage, pending commentary, restarts and error rates. Back up SQLite with its online backup API, including a restore drill. Keep billing and monitoring active through January 31, 2027 inclusive. A deployment restart briefly interrupts simulation.
+**Migration before expiry.** Use a separate PostgreSQL instance with adequate capacity. Stop writes during cutover. From a trusted host with private database access run pg_dump in custom format, restore to the new empty database with pg_restore --no-owner --no-acl and compare counts, latest seq, users and picks before switching DATABASE_URL. Protect dumps and connection strings as secrets. Redeploy one instance, verify login and historical replay, and retain the original database until verification succeeds. Never configure an ephemeral Render filesystem as production storage.
+
+Before submission check health, capture seq, wait five seconds, check advancement, restart and verify seq increased. Run load.py against the HTTPS origin. Confirm WSS upgrades and offline recovery. Monitor sequence freshness separately from HTTP health, disk usage, pending commentary, restarts and error rates. Back up PostgreSQL before expiry and test restoration. Keep billing and monitoring active through January 31, 2027 inclusive. A deployment restart briefly interrupts simulation.
 
 ## Limits
 
@@ -106,5 +108,5 @@ One match and one writer. No external live scores. Wickets are bowler credited. 
 ## Three-line submission
 
 Krikbuzz Live simulates T10 cricket with live scores, predictions, chat and evidence-linked match answers.<br>
-Python, SQLite and WebSockets commit each ball before broadcast. Fifty local clients recovered 100 missed events without gaps or duplicates.<br>
+Python, PostgreSQL and WebSockets commit each ball before broadcast. Fifty local clients recovered 100 missed events without gaps or duplicates.<br>
 Next I would add Redis-backed fan-out, monitor public latency and expand multilingual commentary.

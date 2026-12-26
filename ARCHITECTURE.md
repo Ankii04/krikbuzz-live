@@ -2,12 +2,12 @@
 
 ## What happens when a fan reconnects?
 
-The last accepted ball sequence lives with the browser's cached scorecard. It survives a reload. A fresh visitor fetches the most recent 300 deliveries for fast first paint. On reconnect the browser supplies its actual cursor. The event loop registers the outbound queue and reads the high-water sequence without yielding. Writes after that point enter the queue. SQLite reads ascending batches of at most 128 through that watermark. A ready frame marks the handoff. The sender discards old ball sequences. The UI ignores repeats and reconnects on gaps. Commentary updates reference the ball, never advance its cursor and can be refreshed from history.
+The last accepted ball sequence lives with the browser's cached scorecard. It survives a reload. A fresh visitor fetches the most recent 300 deliveries for fast first paint. On reconnect the browser supplies its actual cursor. The event loop registers the outbound queue and reads the high-water sequence without yielding. Writes after that point enter the queue. The server reads ascending batches of at most 128 through that watermark. A ready frame marks the handoff. The sender discards old ball sequences. The UI ignores repeats and reconnects on gaps. Commentary updates reference the ball, never advance its cursor and can be refreshed from history.
 
 ```mermaid
 flowchart LR
   Browser <-->|HTTP and WS| App[aiohttp single writer]
-  App --> DB[(SQLite WAL)]
+  App --> DB[(PostgreSQL or local SQLite WAL)]
   Clock[2.4 s timer] --> Engine[cricket.py] --> App
   DB --> Worker[commentary task]
   Worker --> DB
@@ -29,7 +29,7 @@ sequenceDiagram
   Hub-->>Fan: 45
 ```
 
-Only demo exists. The latest ball is the simulator snapshot. A transaction commits the next integer and any settlement together. Failure before commit leaves the previous state intact. Failure after commit drops sockets, so the next connection reads the durable row. A process-level file lock guards a single local volume. A full 2048-event queue triggers disconnection for replay. This guarantee covers balls. Chat and leaderboard are snapshots plus live messages with no durable client cursor.
+Only demo exists. The latest ball is the simulator snapshot. A transaction commits the next integer and any settlement together. Failure before commit leaves the previous state intact. Failure after commit drops sockets, so the next connection reads the durable row. A process-level file lock guards a single local volume. Render uses PostgreSQL and a transaction-level advisory lock with a fresh head check. Compressed binary records keep the innings and sequence indexed separately. A new process catches up if the old instance advanced the head. This is designed for a single active replica. A full 2048-event queue triggers disconnection for replay. This guarantee covers balls. Chat and leaderboard are snapshots plus live messages with no durable client cursor.
 
 ```mermaid
 erDiagram
@@ -77,7 +77,7 @@ Estimate only. At 64 KiB per idle socket and 1 KiB combined delivery and comment
 |10,000|625|4.07|
 |100,000|6250|40.69|
 
-File descriptors, per-socket serialization, event-loop fan-out and slow clients are likely limits before ordinary score writes. A reconnect storm changes the bottleneck to reads and egress. Measure queue depth, event-loop lag, p99 commit-to-receipt time and open descriptors. Pre-serialize once per event, page replay and cap outbound bytes. Move history to Postgres with a match/seq index and one elected writer. Use an outbox to publish committed sequence hints via Redis to sharded gateways. Re-read gaps from storage after subscription loss. Keep chat quotas atomic across gateways and isolate model workers. Redis alone cannot recover missed events.
+File descriptors, per-socket serialization, event-loop fan-out and slow clients are likely limits before ordinary score writes. A reconnect storm changes the bottleneck to reads and egress. Measure queue depth, event-loop lag, p99 commit-to-receipt time and open descriptors. Pre-serialize once per event, page replay and cap outbound bytes. Partition PostgreSQL history with a match/seq index and elect one writer per match. Use an outbox to publish committed sequence hints via Redis to sharded gateways. Re-read gaps from storage after subscription loss. Keep chat quotas atomic across gateways and isolate model workers. Redis alone cannot recover missed events.
 
 
 ## Notifications and innings recap
