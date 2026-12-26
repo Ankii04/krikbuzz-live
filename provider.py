@@ -52,7 +52,7 @@ async def infer(session, kind, instruction, data, validate):
         now = time.monotonic()
         while attempts and attempts[0] < now - 60:
             attempts.popleft()
-        if now < pause_until or len(attempts) >= 24:
+        if now < pause_until or len(attempts) >= 12:
             break
         attempts.append(now)
         try:
@@ -64,7 +64,12 @@ async def infer(session, kind, instruction, data, validate):
                 allow_redirects=False,
             ) as response:
                 if response.status in (401, 403, 404, 429):
-                    pause_until = now + 60
+                    delay = 60
+                    if response.status == 429:
+                        retry = getattr(response, "headers", {}).get("Retry-After", "")
+                        if isinstance(retry, str) and retry.isdigit():
+                            delay = max(1, int(retry))
+                    pause_until = time.monotonic() + delay
                     print("Provider unavailable, HTTP", response.status, flush=True)
                     break
                 value = (await response.json())["choices"][0]["message"][

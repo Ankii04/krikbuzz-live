@@ -170,3 +170,17 @@ class Release(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await ws.receive_json(timeout=1))["seq"], 2)
                 hold.set()
                 await ws.close()
+
+    async def test_provider_cooldown(self):
+        from unittest.mock import MagicMock
+
+        session = MagicMock()
+        response = session.post.return_value.__aenter__.return_value
+        response.status = 429
+        response.headers = {"Retry-After": "20"}
+        with patch.dict(os.environ, AI_KEY="fixture"):
+            for _ in range(2):
+                result = await companion.ask(session, "Top scorer", [delivery({}, "4")])
+                self.assertIn("4 runs", result)
+        self.assertEqual(session.post.call_count, 1)
+        self.assertGreater(provider.pause_until, 0)

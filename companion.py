@@ -97,7 +97,9 @@ async def commentary(session, r):
         ]
     )
     # Reuse only a validated delexicalized pattern, never another player's data.
-    key = (os.getenv("AI_MODEL"), event)
+    # No outcome-specific text can survive validation. Share two styles
+    # across outcomes to reserve the provider quota for questions and chat.
+    key = (os.getenv("AI_MODEL"), bool(r["wicket"] or r["batterRuns"] >= 4))
     entry = patterns.get(key) if os.getenv("AI_KEY") else None
     if entry and time.monotonic() < entry[0]:
         counts["cache"] += 1

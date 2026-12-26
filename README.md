@@ -62,7 +62,7 @@ The first command uses an isolated in-memory database. The load script is read-o
 
 |Local check|Observed on Windows, Python 3.12|
 |---|---|
-|Nine unittest groups|Passed, including durable restart, live delivery during blocked commentary, provider HTTP fixture and mocked push|
+|Ten unittest groups|Passed, including durable restart, live delivery during blocked commentary, provider HTTP fixture and mocked push|
 |50 concurrent fans, disconnect all, miss two balls, reconnect|300 live frames, 100 replayed, 0 gaps or duplicates|
 |Live latency p50 / p95 / max|15.09 / 162.65 / 166.87 ms|
 |Chrome 1280 and 390 px|Signup, pick, chat, Ask, scorecard, first Tab target, question label, cached scorecard reload, missed-event recovery and simulated voice transcript passed|
@@ -88,7 +88,7 @@ The expected automated checks above are inferred from the brief. Redis and three
 ## AI usage log
 
 - Development assistance: OpenAI Codex generated and revised source, tests, diagrams, documentation and browser verification scripts. Generated code requires owner review before certifying understanding.
-- Runtime: Groq chat completions, default openai/gpt-oss-20b. The model writes outcome-specific commentary templates, routes questions to approved statistics, classifies chat and names, and ranks three highlights. Templates expire after 30 minutes. The provider sees outcome metadata, user-submitted questions, display names, chat text and candidate highlights. No credentials or account emails are included by the application.
+- Runtime: Groq chat completions, default openai/gpt-oss-20b. The model writes two reusable commentary patterns for routine events and highlights, routes questions to approved statistics, classifies chat and names, and ranks three highlights. Templates expire after 30 minutes. The provider sees outcome metadata, user-submitted questions, display names, chat text and candidate highlights. No credentials or account emails are included by the application.
 - Guardrails: only validated placeholder patterns, allowed labels and distinct fact IDs are accepted. The server supplies all numbers and names in final answers. A local grammar, trigram generator and lexical filter cover outages. Unsupported questions receive a refusal.
 - Evidence: test_release.py uses an HTTP fixture. test_app.py injects provider errors and invalid text. GET /api/matches returns aggregate provider counters since startup. A configured key alone proves no successful inference.
 - Deployment verification: set BASE to the live HTTPS origin and REQUIRE_AI to 1 in your shell. Run python verify_live.py and python load.py. The first creates a fresh disposable fan, checks access controls and questions, and requires accepted model responses. Check provider.accepted.summary after an innings finishes. Use browser.py only on a disposable test environment, as it posts a chat.
@@ -112,3 +112,4 @@ One match and one writer. No external live scores. Wickets are bowler credited. 
 Krikbuzz Live simulates T10 cricket with live scores, predictions, chat and evidence-linked match answers.<br>
 Python, PostgreSQL and WebSockets commit each ball before broadcast. Fifty local clients recovered 100 missed events without gaps or duplicates.<br>
 Next I would add Redis-backed fan-out, monitor public latency and expand multilingual commentary.
+
