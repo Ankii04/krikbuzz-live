@@ -384,6 +384,7 @@ async def api(req):
                     dict(
                         id="demo",
                         status="live",
+                        serverTime=int(time.time()*1000),
                         state=last,
                         chat=messages[::-1],
                         ai=bool(os.getenv("AI_KEY")),

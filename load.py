@@ -12,6 +12,21 @@ async def main():
         async def head():
             return (await (await c.get(url + "/api/matches")).json())[0]["state"]["seq"]
 
+        # Each server timestamp must fall between the local request and receipt.
+        # Bound skew using the intersection of several independent probes.
+        async def clock_bounds():
+            earliest, latest = -float("inf"), float("inf")
+            for _ in range(6):
+                before = time.time()*1000
+                async with c.get(url+"/api/matches",headers={"Cache-Control":"no-cache"}) as resp:
+                    sample=(await resp.json())[0]["serverTime"]
+                after = time.time()*1000
+                earliest=max(earliest,sample-after-1)
+                latest=min(latest,sample-before+1)
+            assert earliest<=latest, "Clock changed during sampling"
+            return earliest,latest
+
+        pre = await clock_bounds()
         start = await head()
         delays = []
         replay = []
@@ -41,6 +56,11 @@ async def main():
         while await head() < max(ends) + 2:
             await asyncio.sleep(0.2)
         await asyncio.gather(*(fan(n, True) for n in ends))
+        post = await clock_bounds()
+        low, high = min(pre[0],post[0]),max(pre[1],post[1])
+        print("Server minus local clock interval (ms)",round(low,2),round(high,2))
+        print("Conservative upper bound on maximum latency (ms)",round(max(delays)+high,2))
+        delays = [d+(low+high)/2 for d in delays]
         print(
             f"50 fans, {len(delays)} live, {len(replay)} replayed, zero gaps or duplicates"
         )
@@ -51,7 +71,7 @@ async def main():
                 for i in (0.5, 0.95, 1)
             ],
         )
-        assert len(replay) >= 100 and max(delays) < 1000
+        assert len(replay) >= 100 and max(delays)+(high-low)/2 < 1000
 
 
 asyncio.run(main())

@@ -1,5 +1,7 @@
 # Krikbuzz Live
 
+[Open the live match](https://krikbuzz-live-gmhd.onrender.com) · Free hosting can take about a minute to wake.
+
 A continuous simulated T10 between Mumbai Tide and Delhi Fire. Open the match immediately, follow each ball, ask for a statistic with delivery references, or sign up to predict and chat.
 
 [Watch the browser demo](media/demo.webm) · [Mobile view](media/mobile.png) · [Contract](API.md) · [Architecture and interview guide](ARCHITECTURE.md) · [Research](RESEARCH.md)
@@ -56,7 +58,7 @@ python -m pip install playwright
 python browser.py
 ```
 
-The first command uses an isolated in-memory database. The load script is read-only. The browser test creates a disposable fan, posts a message and records files under media. Use a local test instance. BASE overrides the default URL for both scripts. Latency compares server timestamps and client receipt clocks. Use synchronized clocks if measuring across machines.
+The first command uses an isolated in-memory database. The load script is read-only. The browser test creates a disposable fan, posts a message and records files under media. Use a local test instance. BASE overrides the default URL for both scripts. Latency compares server timestamps and client receipt clocks. The script bounds clock offset with six round trips before and after the test, prints midpoint estimates and checks the conservative upper bound. It assumes stable clocks during each run.
 
 |Local check|Observed on Windows, Python 3.12|
 |---|---|
