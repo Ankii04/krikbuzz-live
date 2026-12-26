@@ -9,3 +9,9 @@ CREATE INDEX IF NOT EXISTS settlement ON picks(innings,over);
 CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,uid INTEGER REFERENCES users,text TEXT,ts REAL);
 CREATE INDEX IF NOT EXISTS recent ON chat(uid,ts);
 CREATE INDEX IF NOT EXISTS by_innings ON balls(json_extract(data,'$.innings'),seq);
+
+CREATE TABLE IF NOT EXISTS summaries(innings INTEGER PRIMARY KEY,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS expiration ON sessions(expires);
+
+CREATE TABLE IF NOT EXISTS signing(id INTEGER PRIMARY KEY,secret BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS subscriptions(endpoint TEXT PRIMARY KEY,uid INTEGER REFERENCES users,sub TEXT NOT NULL);

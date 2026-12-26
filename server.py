@@ -1,4 +1,5 @@
 import asyncio
+import alerts
 import hashlib
 import hmac
 import json
@@ -10,7 +11,8 @@ import sys
 import time
 from aiohttp import web, ClientSession
 from cricket import delivery, points, BUCKETS
-from companion import answer, commentary, blocked
+from companion import ask, commentary, blocked, highlights
+from provider import status
 
 ROOT = Path(__file__).parent
 reply = web.json_response
@@ -101,9 +103,13 @@ def tick():
             )
     last = r
     publish(r)
+    if r["wicket"] and not wickets.full():
+        wickets.put_nowait(r)
     if r["complete"] or r["end"]:
         publish(dict(type="leaderboard", leaderboard=board()))
     wake.set()
+    if r["end"]:
+        summaries.set()
     return r
 
 
@@ -128,22 +134,68 @@ async def worker():
         await asyncio.sleep(0)
 
 
+def innings_rows(number):
+    return [
+        json.loads(row[0])
+        for row in db.execute(
+            "SELECT data FROM balls WHERE json_extract(data,'$.innings')=? ORDER BY seq",
+            (number,),
+        )
+    ]
+
+
+async def summarize():
+    while True:
+        number = one("SELECT coalesce(max(innings),0)+1 FROM summaries")[0]
+        if number >= last["innings"] + int(last["end"]):
+            summaries.clear()
+            await summaries.wait()
+            continue
+        event = await highlights(session, innings_rows(number))
+        with db:
+            db.execute("INSERT INTO summaries VALUES(?,?)", (number, json.dumps(event)))
+        publish(event)
+        await asyncio.sleep(0)
+
+
+async def stream_history(req, since):
+    # Cap per-request RAM and yield to the simulator between pages.
+    high = last["seq"]
+    response = web.StreamResponse(headers={"Content-Type": "application/json"})
+    await response.prepare(req)
+    await response.write(b'{"balls":[')
+    prefix = b""
+    while since < high:
+        page = history(since, min(128, high - since))
+        await response.write(prefix + json.dumps(page).encode()[1:-1])
+        prefix = b","
+        since = page[-1]["seq"]
+        await asyncio.sleep(0)
+    await response.write(b"]}")
+    await response.write_eof()
+    return response
+
+
 def exclusive(path):
     handle = open(path + ".lockfile", "a+b")
     handle.seek(0)
-    if sys.platform == "win32":
-        import msvcrt
+    try:
+        if sys.platform == "win32":
+            import msvcrt
 
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
 
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise
     return handle
 
 
 async def lifetime(app):
-    global db, last, session, wake
+    global db, last, session, wake, summaries, login_slots, wickets, push_key
     path = os.getenv("DB_PATH", "match.db")
     guard = exclusive(path) if path != ":memory:" else None
     db = sqlite3.connect(path)
@@ -151,10 +203,15 @@ async def lifetime(app):
     db.create_function("award", 2, points)
     row = one("SELECT data FROM balls ORDER BY seq DESC LIMIT 1")
     last = json.loads(row[0]) if row else {}
+    wickets = asyncio.Queue(100)
+    push_key, secret = alerts.setup(db)
     wake = asyncio.Event()
+    summaries = asyncio.Event()
+    login_slots = asyncio.Semaphore(3)
     session = ClientSession()
     tick()
-    tasks = [asyncio.create_task(f()) for f in (simulate, worker)]
+    tasks = [asyncio.create_task(f()) for f in (simulate, worker, summarize)]
+    tasks.append(asyncio.create_task(alerts.send_loop(db, wickets, secret)))
     try:
         yield
     finally:
@@ -176,7 +233,7 @@ def cursor(req):
 async def socket(req):
     check(req.query.get("matchId") == "demo", 404, "Unknown match")
     since = cursor(req)
-    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1024)
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=2048)
     await ws.prepare(req)
     queue = asyncio.Queue(2048)
     clients.add(queue)
@@ -203,8 +260,32 @@ async def socket(req):
 
     task = asyncio.create_task(send())
     try:
-        async for _ in ws:
-            await ws.close(code=1008)
+        async for frame in ws:
+            try:
+                message = frame.json()
+                if message.get("type") != "alerts":
+                    raise ValueError
+                user = one(
+                    "SELECT uid FROM sessions WHERE token=? AND expires>?",
+                    hashlib.sha256(message["token"].encode()).hexdigest(),
+                    time.time(),
+                )
+                ok = user and alerts.register(
+                    db, user[0], message["subscription"], message["enabled"]
+                )
+                await ws.send_json(
+                    dict(
+                        type="alerts",
+                        enabled=bool(ok and message["enabled"]),
+                        error=(
+                            None
+                            if ok
+                            else "Sign in again or check notification permissions."
+                        ),
+                    )
+                )
+            except (ValueError, TypeError, AttributeError, KeyError):
+                await ws.close(code=1008)
     finally:
         clients.discard(queue)
         task.cancel()
@@ -223,10 +304,16 @@ async def auth(data, signup):
     check(email.count("@") == 1 and all(email.split("@")) and " " not in email)
     password = field(data, "password")
     check(len(password) >= 6)
+    check(not any(c.isspace() for c in email))
     row = one("SELECT id,name,hash,role FROM users WHERE email=?", email)
     if signup:
         check(not row, 409, "Email already registered")
         name = field(data, "name", 40)
+        check(
+            not await blocked(session, name),
+            422,
+            "Please choose a different display name",
+        )
     else:
         check(row, 401, "Invalid credentials")
         uid, name, stored, role = row
@@ -252,6 +339,7 @@ async def auth(data, signup):
                 check(False, 409, "Email already registered")
         else:
             check(hmac.compare_digest(stored, digest), 401, "Invalid credentials")
+        db.execute("DELETE FROM sessions WHERE expires<?", (time.time(),))
         db.execute(
             "INSERT INTO sessions VALUES(?,?,?)",
             (hashlib.sha256(token.encode()).hexdigest(), uid, time.time() + 86400),
@@ -265,8 +353,11 @@ async def api(req):
     action = req.match_info.get("action")
     if req.method == "GET":
         if req.path == "/api/health":
+            if time.time() * 1000 - last["timestamp"] > 9000:
+                return reply({"status": "stale"}, status=503)
             return reply({"status": "ok"})
         if not action:
+            latest = one("SELECT data FROM summaries ORDER BY innings DESC LIMIT 1")
             messages = [
                 dict(name=n, text=t)
                 for n, t in db.execute(
@@ -281,22 +372,24 @@ async def api(req):
                         state=last,
                         chat=messages[::-1],
                         ai=bool(os.getenv("AI_KEY")),
+                        provider=status(),
+                        pushKey=push_key,
+                        summary=json.loads(latest[0]) if latest else None,
                     )
                 ]
             )
         if action == "balls":
-            return reply(dict(balls=history(cursor(req))))
+            return await stream_history(req, cursor(req))
         return reply(dict(leaderboard=board()))
     data = json.loads(await req.read() or b"{}")
     check(isinstance(data, dict))
     if action in ("signup", "login"):
-        return await auth(data, action == "signup")
+        async with login_slots:
+            return await auth(data, action == "signup")
     if action == "ask":
-        first = one(
-            "SELECT min(seq) FROM balls WHERE json_extract(data,'$.innings')=?",
-            last["innings"],
-        )[0]
-        return reply(dict(answer=answer(field(data, "question"), history(first - 1))))
+        question = field(data, "question")
+        snapshot = innings_rows(last["innings"])
+        return reply(dict(answer=await ask(session, question, snapshot)))
     token = req.headers.get("Authorization", "")
     user = one(
         """SELECT uid,name,role FROM sessions JOIN users ON users.id=uid
@@ -347,24 +440,30 @@ async def api(req):
         return reply(event)
 
 
-app = web.Application(middlewares=[errors], client_max_size=8192)
-app.cleanup_ctx.append(lifetime)
-app.router.add_get("/ws", socket)
-for path in ("health", "matches", "matches/demo/{action:balls|leaderboard}"):
-    app.router.add_get("/api/" + path, api)
-for path in (
-    "auth/{action:signup|login}",
-    "matches/demo/{action:predictions|chat|ask|simulate}",
-):
-    app.router.add_post("/api/" + path, api)
-
-
 async def page(req):
     return web.FileResponse(ROOT / "static" / req.match_info.get("file", "index.html"))
 
 
-app.router.add_get("/", page)
-app.router.add_get("/{file:app.js|style.css|sw.js|manifest.webmanifest|icon.svg}", page)
+def create_app():
+    app = web.Application(middlewares=[errors], client_max_size=8192)
+    app.cleanup_ctx.append(lifetime)
+    app.router.add_get("/ws", socket)
+    for path in ("health", "matches", "matches/demo/{action:balls|leaderboard}"):
+        app.router.add_get("/api/" + path, api)
+    for path in (
+        "auth/{action:signup|login}",
+        "matches/demo/{action:predictions|chat|ask|simulate}",
+    ):
+        app.router.add_post("/api/" + path, api)
+
+    app.router.add_get("/", page)
+    app.router.add_get(
+        "/{file:app.js|style.css|sw.js|manifest.webmanifest|icon.svg}", page
+    )
+    return app
+
+
+app = create_app()
 if __name__ == "__main__":
     web.run_app(
         app,
