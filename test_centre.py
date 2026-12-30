@@ -1,6 +1,9 @@
 """Regression tests for the match centre, using only local, disposable data."""
 
 import os
+from pathlib import Path
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -141,10 +144,38 @@ class Centre(unittest.IsolatedAsyncioTestCase):
                     "frame-ancestors 'none'", r.headers["Content-Security-Policy"]
                 )
                 self.assertGreater(len(await r.read()), 50)
+                self.assertEqual(r.headers["Cache-Control"], "no-cache")
         self.assertEqual(
             (await self.c.get("/api/matches")).headers["Cache-Control"], "no-store"
         )
         self.assertEqual((await self.c.get("/server.py")).status, 404)
+
+    async def test_release_assets(self):
+        html = await (await self.c.get("/")).text()
+        worker = await (await self.c.get("/sw.js")).text()
+        prefix = server.ASSET_PREFIX
+        self.assertNotIn("__BUILD__", html + worker)
+        self.assertIn(server.BUILD, worker)
+        for name in ("style.css", "app.js", "icon.svg", "manifest.webmanifest"):
+            self.assertIn(f'"{prefix}{name}"', html)
+            self.assertNotIn(f'"/{name}"', html)
+        for name in server.ASSETS:
+            async with self.c.get(prefix + name) as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn("immutable", r.headers["Cache-Control"])
+                self.assertEqual(await r.read(), (server.STATIC / name).read_bytes())
+            if not name.endswith(".mp3"):
+                self.assertIn(f"'{name}'", worker)
+        for path in (prefix + "server.py", "/assets/other/style.css"):
+            self.assertEqual((await self.c.get(path)).status, 404)
+
+    def test_css_change_invalidates_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            static = Path(shutil.copytree(server.STATIC, Path(tmp) / "static"))
+            self.assertEqual(server.asset_version(static), server.BUILD)
+            with (static / "style.css").open("a") as css:
+                css.write("/* new release */")
+            self.assertNotEqual(server.asset_version(static), server.BUILD)
 
     async def test_cursor_time_and_compressed_snapshot(self):
         r = await self.c.get("/api/matches?since=1")

@@ -334,8 +334,8 @@ export function createStadium({ $, icon, read, save, notify }) {
   $('audio').onclick = () => {
     playing = !playing
     if (playing && !ambient.src) {
-      ambient.src = '/crowd.mp3'
-      cheer.src = '/cheer.mp3'
+      ambient.src = new URL('./crowd.mp3', import.meta.url).href
+      cheer.src = new URL('./cheer.mp3', import.meta.url).href
     }
     button('audio', playing ? 'sound' : 'mute', playing ? 'Mute crowd' : 'Turn on crowd sound')
     sound()

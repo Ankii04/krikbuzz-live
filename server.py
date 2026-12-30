@@ -20,6 +20,31 @@ from companion import ask, commentary, blocked, highlights
 from provider import status
 
 ROOT = Path(__file__).parent
+STATIC = ROOT / "static"
+ASSETS = (
+    "app.js", "stats.js", "stadium.js", "style.css", "manifest.webmanifest",
+    "icon.svg", "inter.woff2", "stadium.webp", "stands.webp", "crowd.mp3", "cheer.mp3",
+)
+
+
+def asset_version(directory):
+    """Change every shell URL together, even when just one imported file changes."""
+    digest = hashlib.sha256()
+    for name in ("index.html", "sw.js", *ASSETS):
+        digest.update(name.encode())
+        digest.update(hashlib.sha256((directory / name).read_bytes()).digest())
+    return digest.hexdigest()[:16]
+
+
+BUILD = asset_version(STATIC)
+ASSET_PREFIX = f"/assets/{BUILD}/"
+ENTRY_POINTS = {
+    path: ((STATIC / name).read_text(encoding="utf-8").replace("__BUILD__", BUILD), mime)
+    for path, name, mime in (
+        ("/", "index.html", "text/html"),
+        ("/sw.js", "sw.js", "text/javascript"),
+    )
+}
 reply = web.json_response
 clients = set()
 locks = WeakValueDictionary()
@@ -61,7 +86,10 @@ async def headers(req, response):
     )
     if req.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
-    elif req.path in ("/", "/sw.js"):
+    elif req.path.startswith(ASSET_PREFIX) and response.status < 400:
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif req.path in ENTRY_POINTS or req.path[1:] in ASSETS:
+        # Revalidate entry points and legacy, unversioned asset URLs.
         response.headers["Cache-Control"] = "no-cache"
 
 
@@ -575,7 +603,11 @@ async def api(req):
 
 
 async def page(req):
-    return web.FileResponse(ROOT / "static" / req.match_info.get("file", "index.html"))
+    if req.path in ENTRY_POINTS:
+        text, mime = ENTRY_POINTS[req.path]
+        return web.Response(text=text, content_type=mime)
+    # Only filenames registered in ASSETS can reach this handler.
+    return web.FileResponse(STATIC / req.path.rsplit("/", 1)[-1])
 
 
 def create_app():
@@ -597,10 +629,10 @@ def create_app():
         app.router.add_post("/api/" + path, api)
 
     app.router.add_get("/", page)
-    app.router.add_get(
-        r"/{file:app\.js|stats\.js|style\.css|sw\.js|manifest\.webmanifest|icon\.svg|inter\.woff2|stadium\.webp|stands\.webp|stadium\.js|crowd\.mp3|cheer\.mp3}",
-        page,
-    )
+    app.router.add_get("/sw.js", page)
+    for name in ASSETS:
+        app.router.add_get("/" + name, page)
+        app.router.add_get(ASSET_PREFIX + name, page)
     return app
 
 

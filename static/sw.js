@@ -1,17 +1,27 @@
-const CACHE = 'kb-centre-2'
+const BUILD = '__BUILD__'
+const CACHE = 'kb-centre-' + BUILD
+const base = '/assets/' + BUILD + '/'
 const files = [
-  '/',
-  '/style.css',
-  '/app.js',
-  '/stats.js',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/inter.woff2',
-  '/stadium.webp',
-  '/stands.webp',
-  '/stadium.js',
-]
-self.oninstall = (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(files)))
+  'style.css',
+  'app.js',
+  'stats.js',
+  'manifest.webmanifest',
+  'icon.svg',
+  'inter.woff2',
+  'stadium.webp',
+  'stands.webp',
+  'stadium.js',
+].map((name) => base + name)
+files.push('/')
+
+self.oninstall = (e) =>
+  e.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE)
+      await cache.addAll(files.map((path) => new Request(path, { cache: 'reload' })))
+      await self.skipWaiting()
+    })(),
+  )
 self.onactivate = (e) =>
   e.waitUntil(
     (async () => {
@@ -33,7 +43,7 @@ self.onpush = (e) => {
       body:
         event.batter + ' out · ' + event.score + '/' + event.wickets + ' after ' + event.overs + ' overs',
       tag: 'wicket-' + event.seq,
-      icon: '/icon.svg',
+      icon: base + 'icon.svg',
     }),
   )
 }
