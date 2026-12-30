@@ -18,6 +18,20 @@ def points(bucket, runs):
     return [10, 3, 0][abs(BUCKETS.index(bucket) - int(runs > 5) - int(runs > 10))]
 
 
+DISMISSALS = ("bowled", "lbw", "caught")
+
+
+def interval_ms(bat, extra, wicket):
+    """Leave time for the last crossing, fielding return or umpire decision."""
+    if wicket:
+        return 4800
+    if bat in (4, 6):
+        return 4600
+    if bat in (1, 2, 3):
+        return 4200 + 1100 * (bat - 1)
+    return 4200 if extra in ("bye", "leg-bye") else 3300
+
+
 def delivery(prev, outcome=None):
     new = not prev or prev["end"]
     inn = prev.get("innings", 0) + int(new)
@@ -42,8 +56,17 @@ def delivery(prev, outcome=None):
             ["0", "1", "2", "3", "4", "6", "wide", "no-ball", "bye", "leg-bye", "W"],
             [31, 34, 9, 1, 12, 7 if over >= 8 else 4, 4, 1, 1, 2, 0 if free else 5],
         )[0]
+    if outcome == "W":
+        outcome = random.choices(DISMISSALS, [35, 25, 40])[0]
+    if free and outcome in DISMISSALS:
+        outcome = "0"
     valid = outcome not in ("wide", "no-ball")
-    wicket = outcome == "W"
+    wicket = outcome in DISMISSALS
+    bowler = XI[1 - side][6 + (over - 1) % 5]
+    fielder = None
+    if outcome == "caught":
+        # The first player keeps wicket. These catches are in the outfield.
+        fielder = random.choice([n for n in XI[1 - side][1:] if n != bowler])
     bat = int(outcome) if outcome.isdigit() else 0
     extra = None if wicket or outcome.isdigit() else outcome
     runs = bat + int(bool(extra))
@@ -72,7 +95,10 @@ def delivery(prev, outcome=None):
         over=over,
         delivery=(legal - int(valid)) % 6 + 1,
         batter=striker,
-        bowler=XI[1 - side][6 + (over - 1) % 5],
+        bowler=bowler,
+        dismissal=outcome if wicket else None,
+        fielder=fielder,
+        intervalMs=interval_ms(bat, extra, wicket),
         batterRuns=bat,
         extraType=extra,
         extraRuns=int(bool(extra)),

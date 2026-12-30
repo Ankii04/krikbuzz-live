@@ -22,7 +22,7 @@ from provider import status
 ROOT = Path(__file__).parent
 STATIC = ROOT / "static"
 ASSETS = (
-    "app.js", "stats.js", "stadium.js", "style.css", "manifest.webmanifest",
+    "app.js", "stats.js", "play.js", "stadium.js", "style.css", "manifest.webmanifest",
     "icon.svg", "inter.woff2", "stadium.webp", "stands.webp", "crowd.mp3", "cheer.mp3",
 )
 
@@ -217,7 +217,7 @@ def tick():
 
 async def simulate():
     while True:
-        await asyncio.sleep(2.4)
+        await asyncio.sleep(last.get("intervalMs", 4200) / 1000)
         tick()
 
 

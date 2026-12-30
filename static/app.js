@@ -340,6 +340,13 @@ document.querySelector('.centre').onclick = (e) => {
     )
 }
 
+$('feed').addEventListener('click', (e) => {
+  const row = e.target.closest('.replay-ball')?.closest('[data-seq]')
+  if (!row) return
+  const delivery = balls.find((x) => x.seq === Number(row.dataset.seq))
+  if (delivery) stadium.replay(delivery)
+})
+
 function renderFeed() {
   if (!last() || view !== 'live') return
   const kind = $('filter').value

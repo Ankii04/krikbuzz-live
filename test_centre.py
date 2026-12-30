@@ -12,7 +12,8 @@ from aiohttp.test_utils import TestClient, TestServer
 
 import server
 from companion import UNKNOWN, ask, commentary
-from cricket import delivery
+from cricket import delivery, DISMISSALS, XI
+from database import pack, unpack
 
 BASE = "/api/matches/demo/"
 
@@ -34,6 +35,57 @@ class Centre(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(r.status, 200)
         return {"Authorization": "Bearer " + (await r.json())["token"]}
+
+    async def test_wicket_details_survive_storage_and_commentary(self):
+        for kind in DISMISSALS:
+            with self.subTest(kind=kind):
+                row = unpack(pack(delivery({}, kind)))
+                self.assertTrue(row["wicket"])
+                self.assertEqual(row["dismissal"], kind)
+                self.assertEqual((row["wickets"], row["score"], row["legalBalls"]), (1, 0, 1))
+                self.assertNotIn(row["batter"], row["pair"])
+                line = await commentary(None, row)
+                self.assertIn(kind, line.lower())
+                if kind == "caught":
+                    self.assertIn(row["fielder"], XI[1])
+                    self.assertNotEqual(row["fielder"], row["bowler"])
+                    self.assertIn(row["fielder"], line)
+                else:
+                    self.assertIsNone(row["fielder"])
+        legacy = delivery({}, "W")
+        del legacy["dismissal"]
+        self.assertIn("Wicket", await commentary(None, legacy))
+
+    def test_free_hit_and_strike_changes(self):
+        free = delivery(delivery({}, "no-ball"), "wide")
+        self.assertTrue(free["freeHit"])
+        for kind in DISMISSALS:
+            row = delivery(free, kind)
+            self.assertFalse(row["wicket"] or row["freeHit"])
+            self.assertIsNone(row["dismissal"])
+        for kind in ("0", "1", "2", "3", "4", "6", "bye", "leg-bye", "wide", "no-ball"):
+            row = delivery({}, kind)
+            swap = kind in ("1", "3", "bye", "leg-bye")
+            self.assertEqual(row["pair"][int(swap)], row["batter"])
+            self.assertIsNone(row["dismissal"])
+            self.assertEqual(row["totalRuns"], row["score"])
+        self.assertEqual(delivery({}, "3")["intervalMs"], 6400)
+
+    async def test_dismissal_reaches_socket_and_history(self):
+        ws = await self.c.ws_connect("/ws?matchId=demo&since=1")
+        self.assertEqual((await ws.receive_json())["type"], "ready")
+        for kind in DISMISSALS:
+            with patch.object(server, "delivery", lambda previous: delivery(previous, kind)):
+                event = server.tick()
+            while True:
+                item = await ws.receive_json(timeout=2)
+                if item["type"] == "ball":
+                    break
+            self.assertEqual(item["seq"], event["seq"])
+            self.assertEqual(item["dismissal"], kind)
+        rows = (await (await self.c.get(BASE + "balls?since=1")).json())["balls"]
+        self.assertEqual([r["dismissal"] for r in rows], list(DISMISSALS))
+        await ws.close()
 
     async def test_bootstrap_and_results(self):
         self.assertEqual(

@@ -11,6 +11,7 @@ const files = [
   'stadium.webp',
   'stands.webp',
   'stadium.js',
+  'play.js',
 ].map((name) => base + name)
 files.push('/')
 

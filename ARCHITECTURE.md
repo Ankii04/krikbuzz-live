@@ -5,7 +5,7 @@
 1. The clock or the existing administrator endpoint calls `tick`. The transaction records the delivery and settles any affected predictions.
 2. After commit, the server creates one JSON string per broadcast. Every live socket has a bounded queue containing a sequence and a reference to that string. Replay reads the journal separately through a fixed watermark.
 3. The browser updates the score from the accepted record. `stats.js` computes batting, bowling, rates, stands and the chart. The commentary worker can replace one line without rebuilding tables.
-4. `stadium.js` projects illustrative players and a procedural ball onto a 2D canvas from a fixed stand camera. The server determines outcome, batter, bowler, innings, wickets and over. The client chooses field positions and shot arcs for the animation. A delayed commentary frame never starts a second animation.
+4. `stadium.js` projects illustrative players and a procedural ball onto a 2D canvas with a camera that follows the ball. The deterministic paths in `play.js` use the stored result and sequence number, including during a replay. The server determines outcome, batter, bowler, innings, wickets and over. The client chooses field positions and shot arcs for the animation. A delayed commentary frame never starts a second animation.
 5. Pausing stops the canvas and sound. The scoreboard stays connected. The same applies to compact mode and a background tab. A disconnected page keeps the last score and timestamp. It resumes from a checked cursor on reconnect.
 6. The media, interface and font load from the same origin. The service worker caches the shell, including both stadium images. It excludes private APIs and optional audio. The browser stores the two-innings snapshot separately in local storage and keeps the bearer in tab session storage.
 
@@ -21,7 +21,7 @@ The last accepted ball sequence lives with the browser's cached scorecard. It su
 flowchart LR
   Browser <-->|HTTP and WS| App[aiohttp single writer]
   App --> DB[(PostgreSQL or local SQLite WAL)]
-  Clock[2.4 s timer] --> Engine[cricket.py] --> App
+  Clock[Delivery timer] --> Engine[cricket.py] --> App
   DB --> Worker[commentary task]
   Worker --> DB
   Worker --> App
@@ -81,7 +81,7 @@ Ask maps questions to a closed set of statistics. A grammar match returns locall
 
 ## What breaks first at 100,000 fans?
 
-Estimate only. At 64 KiB per idle socket and 1 KiB combined delivery and commentary every 2.4 s, excluding TLS, TCP, replay and chat:
+Estimate only. At 64 KiB per idle socket and 1 KiB combined delivery and commentary every 2.4 s as a conservative load assumption (the simulator now uses 3.3–6.4 s), excluding TLS, TCP, replay and chat:
 
 |Fans|Socket memory MiB|Outbound MiB/s|
 |---:|---:|---:|

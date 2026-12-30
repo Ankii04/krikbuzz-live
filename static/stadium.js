@@ -1,42 +1,74 @@
-// A delivery is authoritative. Positions are illustrative, in metres relative
-// to the middle of a 20.12 m pitch. No simulated trajectory is sent to the API.
-const clamp = (x) => Math.min(1, Math.max(0, x))
-const mix = (a, b, t) => a + (b - a) * t
-const smooth = (t) => clamp(t) ** 2 * (3 - 2 * clamp(t))
-const pi = Math.PI
+import {
+  clamp, mix, smooth, plan, project, chasePosition, field, running, ball, call,
+  RELEASE, CONTACT, STRIKE, STUMPS,
+} from './play.js'
 
-// Match the perspective of the stands. Positive depth is toward the viewer.
-function project(x, z, h = 0) {
-  const k = 1 / (1 - z * 0.0065)
-  return [931 + x * 14.1 * k, 515 + (z * 4.04) / (1 - z * 0.011) - h * 15.8 * k, k]
+const pi = Math.PI
+const blue = ['#0648c1', '#29a9ff', '#081e54', '#a5e5ff']
+const red = ['#c0172f', '#ff452f', '#690e27', '#ffc56e']
+const umpire = ['#ffffff', '#e1eafa', '#121e34', '#fff']
+
+// The camera frames the pitch, follows a shot, then returns for the next ball.
+// Clamp it against the visible crop so phones can follow the ball to either rope.
+export function camera(p, t, width) {
+  const dt = t - CONTACT
+  const zoomIn = smooth((t - 0.12) / 1.1)
+  const focus = smooth((dt + 0.05) / 0.64)
+  const reset = smooth((t - p.end + 0.78) / 0.72)
+  let zoom = 1.45 + zoomIn * 0.48
+  let x = 931, y = 516 - 12 * zoomIn
+  if (p.boundary || p.caught) {
+    const target = project(p.x, p.z)
+    const f = clamp(dt / p.flight)
+    const travel = p.kind === 'four' ? 1.26 * f - 0.26 * f * f : f
+    const follow = smooth((dt + 0.03) / 0.48)
+    zoom = mix(zoom, p.caught ? 2.35 : p.kind === 'six' ? 1.82 : 1.37, follow)
+    x += (target[0] - x) * travel * follow * (width < 1350 ? 0.96 : 0.79)
+    y = mix(y, target[1] - 6, follow)
+  } else if (p.runs) {
+    const target = project(p.x, p.z)
+    const span = Math.abs(target[0] - 931)
+    const tracking = focus * (1 - smooth((t - p.releaseThrow) / (p.returned - p.releaseThrow)))
+    zoom = mix(zoom, Math.max(1.04, Math.min(1.88, width / (span + 164))), tracking)
+    x += (target[0] - 931) * tracking * 0.5
+    y = mix(y, 512, focus)
+  } else if (p.r.wicket) {
+    const close = focus * (1 - smooth((dt - 0.96) / 0.78))
+    zoom = mix(zoom, 4.1, close)
+    y = mix(y, 473, close)
+  }
+  // Keep the apex and the throw back to the keeper below the score display.
+  const pos = ball(p, t)
+  if (pos && dt > 0) {
+    const [bx, by] = project(...pos)
+    const h = Math.max(0, 428 - (517 + (by - y) * zoom))
+    y -= h / zoom
+    if (p.runs && width < 1200) {
+      const edge = (width * 0.425) / zoom
+      x = Math.max(bx - edge, Math.min(bx + edge, x))
+    }
+  }
+  zoom = mix(zoom, 1.45, reset)
+  const bound = 930 - width / (2 * zoom)
+  x = 930 + Math.max(-bound, Math.min(bound, (x - 930) * (1 - reset)))
+  y = mix(y, 516, reset)
+  y = Math.max(517 / zoom, Math.min(846 - 329 / zoom, y))
+  return { x, y, zoom }
 }
 
-function pitchScene(c) {
-  let near = 360
+export function pitchScene(c, backdrop) {
+  let near = 360, width = 1860
   const frame = c.canvas.closest('.arena')
   const layout = () => {
     const crop = frame.clientWidth / Math.max(c.canvas.clientWidth, 1)
+    width = Math.min(1860, 1860 * crop)
     near = Math.max(360, 930 - 830 * crop)
   }
-  const observer = new ResizeObserver(layout)
-  observer.observe(frame)
+  new ResizeObserver(layout).observe(frame)
   layout()
-  const blue = ['#0036b8', '#258dff', '#091f58']
-  const red = ['#b51221', '#ff5935', '#650817']
-  const umpire = ['#ffffff', '#f3faff', '#172238']
-  const field = [
-    [-15, -14],
-    [11, -17],
-    [22, -8],
-    [-31, -4],
-    [34, 2],
-    [-19, 8],
-    [11, 14],
-    [27, 23],
-    [-24, 27],
-  ]
   c.lineCap = 'round'
   c.lineJoin = 'round'
+
   function stroke(x, y, u, v, w, color) {
     c.beginPath()
     c.moveTo(x, y)
@@ -51,191 +83,304 @@ function pitchScene(c) {
     c.fillStyle = color
     c.fill()
   }
-  function stumps(z) {
+  function stumps(z, hit = -1) {
     const [x, y, k] = project(0, z)
-    for (const d of [-2, 0, 2]) stroke(x + d, y, x + d, y - 12 * k, 1.35, '#fffcda')
-    stroke(x - 2, y - 12 * k, x + 2, y - 12 * k, 1.4, '#f64840')
-  }
-  // A compact articulated skeleton: feet, knees, hips, shoulders, arms,
-  // helmet, gloves, bat. Each pose is drawn back-to-front in pitch space.
-  function person(x, z, kit, pose, phase, stride = 0, lean = 0) {
-    const [u, v, k] = project(x, z)
-    const bat = pose === 'bat' || pose === 'runner'
-    const helmet = kit[2]
-    const bob = Math.abs(stride) * 1.3
+    const down = smooth(hit / 0.22)
+    const flash = hit >= 0 && hit < 1.4
     c.save()
-    c.translate(u, v)
+    c.translate(x, y)
     c.scale(k, k)
-    ellipse(-2, 0.7, 9, 2.7, '#001a2080', -0.08)
-    ellipse(5, 2, 14, 1.8, '#04231947', 0.18)
-    const hip = -13 - bob,
-      shoulder = hip - 10 + (pose === 'keeper' ? 5 : 0)
-    const dx = lean * 4
-    for (const d of [-1, 1]) {
-      const knee = d * (2.4 + stride * 2) + lean * 1.5
-      const foot = d * (3 - stride * 2.5) + lean
-      const footY = -Math.max(0, d * stride) * 4
-      stroke(d * 1.7, hip, knee, hip + 6, 3.5, kit === umpire ? helmet : kit[0])
-      stroke(
-        knee,
-        hip + 6,
-        foot,
-        footY - 1,
-        bat ? 3.6 : 3,
-        bat ? '#edf3ff' : kit === umpire ? helmet : kit[0],
-      )
-      stroke(foot - 1, footY, foot + 1.6, footY, 1.9, '#fff')
+    if (flash) {
+      c.shadowColor = '#ff2020'
+      c.shadowBlur = 9
     }
-    stroke(0, hip - 1, dx, shoulder, 7.5, kit[0])
-    stroke(1, hip - 2, dx + 1, shoulder, 3.6, kit[1])
-    stroke(dx - 3.5, shoulder, dx + 3.5, shoulder, 3.6, kit[0])
-    if (bat) {
-      const a =
-        pose === 'runner'
-          ? 2.72
-          : mix(2.9, 3.85, smooth((phase - 0.48) / 0.38)) - 3.3 * smooth((phase - 0.94) / 0.27)
-      const handX = dx + 4 - 6 * clamp((phase - 0.96) / 0.3)
-      const handY = shoulder + 6 - Math.max(0, Math.cos(a)) * 7
-      stroke(dx - 3, shoulder, handX, handY, 2.6, kit[0])
-      stroke(dx + 3, shoulder, handX, handY, 2.6, '#9e543d')
-      stroke(handX, handY, handX + Math.sin(a) * 12, handY - Math.cos(a) * 12, 1.5, '#613a23')
-      stroke(
-        handX + Math.sin(a) * 4,
-        handY - Math.cos(a) * 4,
-        handX + Math.sin(a) * 14,
-        handY - Math.cos(a) * 14,
-        3.5,
-        '#f7db9d',
-      )
-      ellipse(handX, handY, 2.4, 1.9, 'white')
-    } else {
-      for (const d of [-1, 1]) {
-        let angle = pi + d * (0.29 + stride * 0.55)
-        if (pose === 'bowler')
-          angle +=
-            d === 1
-              ? 2 * pi * smooth((phase - 0.26) / 0.56)
-              : 2.6 * Math.sin(pi * clamp((phase - 0.16) / 0.42))
-        const ax = dx + d * 3,
-          ay = shoulder
-        const elbowX = ax + 4.6 * Math.sin(angle),
-          elbowY = ay - 4.6 * Math.cos(angle)
-        const handX = elbowX + Math.sin(angle + d * 0.1) * 5,
-          handY = elbowY - Math.cos(angle + d * 0.1) * 5
-        stroke(ax, ay, elbowX, elbowY, 2.9, kit[0])
-        stroke(elbowX, elbowY, handX, handY, 2.2, '#a76342')
-        ellipse(handX, handY, 1.25, 1.25, pose === 'keeper' ? '#fff' : '#cf8a61')
-      }
+    for (const i of [-1, 0, 1]) {
+      const a = i * 2
+      const angle = down * (i === 0 ? 1.95 : i * 0.22)
+      const tip = a + Math.sin(angle) * 12
+      const top = -Math.cos(angle) * 12
+      stroke(a, 0, tip, top, 1.5, flash ? '#ff334c' : '#fff8e5')
+      stroke(a * 0.13 + tip * 0.87, top * 0.87, tip, top, 1.5, flash ? '#fff1a1' : '#fb5650')
     }
-    ellipse(dx, shoulder - 4.2, 3, 3.4, '#a66447')
-    ellipse(dx, shoulder - 5.8, 3.35, 2.6, helmet)
-    stroke(dx - 2.3, shoulder - 7, dx + 1, shoulder - 7.7, 1, kit[1])
-    if (kit === umpire) stroke(dx - 5, shoulder - 5, dx + 5, shoulder - 5, 1.6, '#fff')
+    for (const side of [-1, 1]) {
+      const u = clamp(hit / (side < 0 ? 0.72 : 0.85))
+      const dx = side * (1 + u * (side < 0 ? 18 : 25))
+      const dy = -12 * (1 - u) - 71 * u * (1 - u) - 5 * u
+      const a = side * 12 * u
+      stroke(dx - Math.cos(a), dy - Math.sin(a), dx + Math.cos(a), dy + Math.sin(a), 1.5,
+        flash ? '#ffed89' : '#fff')
+    }
     c.restore()
   }
-  // Accelerated flight. Gravity acts between contacts with the pitch.
-  function flight(t, r) {
-    const sign = r.seq % 2 ? 1 : -1
-    const release = 0.54,
-      bounce = 0.91,
-      impact = 1.08
-    if (t < release) return null
-    if (t < impact) {
-      const f = clamp((t - release) / (impact - release))
-      const h =
-        t <= bounce
-          ? 2.27 * (1 - ((t - release) / (bounce - release)) ** 2)
-          : 4.1 * (t - bounce) - 4.905 * (t - bounce) ** 2
-      return project(mix(-0.61, r.extraType === 'wide' ? 1.65 : 0, f), mix(9, -8.5, f), h + 0.06)
+
+  // Joint positions are local to each player's planted foot. Running, bends,
+  // pickup, throw, appeal and the umpire's signals use independent limb poses.
+  function person(x, z, kit, pose, m = {}) {
+    const { stride = 0, lean = 0, bend = 0, jump = 0, face = 1, phase = 0, signal = '' } = m
+    const [u, v, k] = project(x, z)
+    const batting = pose === 'bat' || pose === 'runner'
+    const official = kit === umpire
+    const keeper = pose === 'keeper'
+    const pads = batting || keeper
+    const skin = '#ad6847', shade = '#713c2e'
+    const bob = Math.abs(stride) * 1.45
+    c.save()
+    c.translate(u, v)
+    c.scale(k * face, k)
+    ellipse(-1, 0.7, 8, 2.1, '#001a2070', -0.09)
+    ellipse(6, 2, 13, 1.5, '#04231944', 0.18)
+    c.translate(0, -jump)
+    const hip = -13.7 - bob + bend * 5.5
+    const shoulder = hip - 9.1 + bend * 5.2
+    const dx = lean * 4 + bend * 3.2
+    const pants = official ? kit[2] : kit[0]
+    for (const d of [-1, 1]) {
+      const swing = stride * d
+      const knee = d * (1.9 + 1.75 * bend) + lean + swing * 4
+      const kneeY = hip + 6 - Math.max(0, swing) * 3.4
+      const foot = d * (3 + 1.3 * bend) + swing * 3.5 - lean * 2
+      const footY = -Math.max(0, -swing) * 5.3
+      stroke(d * 1.55, hip, knee, kneeY, 3.65, d === -1 && !official ? kit[2] : pants)
+      stroke(knee, kneeY, foot, footY - 1, pads ? 3.9 : 3.1, pads ? '#d6e5f4' : pants)
+      stroke(knee - 0.82, kneeY - 0.7, foot - 0.73, footY - 1, 1, pads ? '#fff' : kit[1])
+      if (pads) stroke(knee - 1, kneeY + 1, knee + 1, kneeY + 1, 0.75, kit[2])
+      stroke(foot - 1.3, footY, foot + 1.8, footY, 2.1, '#fff')
+      stroke(foot - 1.3, footY + 0.8, foot + 2, footY + 0.8, 0.72, kit[2])
     }
-    const dt = t - impact
-    if (r.wicket || r.extraType) {
-      if (dt > 0.22) return null
-      return project(r.extraType === 'wide' ? 1.65 : 0, -8.5 - dt * 25, 0.47)
+    stroke(0, hip - 1, dx, shoulder, 7.75, kit[0])
+    stroke(-1.4, hip - 2, dx - 1.2, shoulder, 3.3, kit[1])
+    stroke(dx - 3.3, shoulder, dx + 3.3, shoulder, 3.7, kit[0])
+    stroke(dx - 3.4, shoulder - 0.8, dx - 0.8, shoulder, 1.2, kit[3])
+    stroke(-2.8, hip - 0.8, 2.8, hip - 0.8, 1, kit[2])
+    if (batting) {
+      const dt = phase - CONTACT
+      const runner = pose === 'runner'
+      const loft = signal === 'six' || signal === 'caught'
+      const miss = ['bowled', 'lbw', 'bye', 'leg-bye', 'wide', 'wicket'].includes(signal)
+      const set = smooth((phase - 0.47) / 0.69)
+      const drive = smooth((dt + 0.14) / 0.28)
+      const ease = smooth((dt - 0.51) / 0.65)
+      const through = loft ? 5.7 : ['dot', 'no-ball'].includes(signal) ? 3.12 : 4.55
+      // All connected shots pass through the same bat/ball contact point.
+      const lift = mix(2.96, 1.22, set)
+      const swing = miss ? mix(lift, 2.27, drive) : dt < 0
+        ? mix(lift, 3.54, smooth((dt + 0.14) / 0.14))
+        : mix(3.54, through, smooth(dt / 0.18))
+      const a = runner ? 2.45 + stride * 0.3 : mix(swing, 2.92, ease)
+      const handX = runner ? 5.4 + stride * 2 : dx + 4.4 - 7 * drive * (miss ? 0.12 : 1)
+      const handY = shoulder + 6 - Math.max(0, Math.cos(a)) * 7 + bend * 2.6
+      for (const d of [-1, 1]) {
+        const hx = runner && d < 0 ? -5 - stride * 3 : handX + d * 0.65
+        const hy = runner && d < 0 ? shoulder + 7 : handY
+        const elbow = dx + d * 4.4 + (hx - dx) * 0.23
+        stroke(dx + d * 3, shoulder, elbow, shoulder + 4, 2.85, kit[0])
+        stroke(elbow, shoulder + 4, hx, hy, 2.25, skin)
+        ellipse(hx, hy, 1.68, 1.68, '#f1f6ff')
+      }
+      const bx = Math.sin(a), by = -Math.cos(a)
+      stroke(handX, handY, handX + bx * 7, handY + by * 7, 1.72, '#492918')
+      stroke(handX + bx * 4.6, handY + by * 4.6, handX + bx * 14.4, handY + by * 14.4, 3.85, '#ad6430')
+      stroke(handX + bx * 4, handY + by * 4, handX + bx * 14.3, handY + by * 14.3, 3.15, '#ffe2ad')
+      stroke(handX + bx * 6, handY + by * 6, handX + bx * 8, handY + by * 8, 2.8, kit[0])
+    } else {
+      for (const d of [-1, 1]) {
+        const ax = dx + d * 3.5
+        let angle = pi - d * (0.28 + stride * 0.6)
+        if (pose === 'bowler') angle += d === 1
+          ? 2 * pi * smooth((phase - 0.52) / 0.56)
+          : 2.7 * Math.sin(pi * clamp((phase - 0.28) / 0.51))
+        let hx = ax + Math.sin(angle) * 10, hy = shoulder - Math.cos(angle) * 10
+        if (keeper) { hx = dx + d * 1.65; hy = shoulder + 5 }
+        if (signal === 'appeal' || signal === 'six') {
+          hx = ax + d * (signal === 'six' ? 0.5 : 3.7)
+          hy = shoulder - 10.6
+        } else if (signal === 'out' && d === 1) {
+          hx = ax + 1.6
+          hy = shoulder - 10.2
+          stroke(hx, hy, hx, hy - 3, 1.1, skin)
+        } else if (signal === 'wide' || (signal === 'no-ball' && d === 1)) {
+          hx = ax + d * 10
+          hy = shoulder
+        } else if (signal === 'four' && d === 1) {
+          hx = dx + 2 + 10 * Math.cos(phase * 8)
+          hy = shoulder + 1.3
+        } else if (signal === 'bye' && d === 1) {
+          hx = ax + 1; hy = shoulder - 10
+        } else if (signal === 'leg-bye' && d === 1) {
+          hx = 4; hy = hip + 3
+        } else if (signal === 'catch') {
+          hx = d * 1.35
+          hy = -30 + 10.5 * smooth(phase / 0.34)
+        } else if (signal === 'pick') {
+          hx = 0.8 + d * 1.4
+          hy = Math.min(-1.5, shoulder + 11)
+        } else if (signal === 'throw' && d === 1) {
+          hx = dx + 7 * Math.sin(phase * 9)
+          hy = shoulder - 8
+        }
+        const ex = mix(ax, hx, 0.49) + (signal === 'catch' || keeper ? d * 1.5 : 0)
+        const ey = mix(shoulder, hy, 0.49) + (signal === 'four' || signal === 'pick' ? 2.35 : 0)
+        stroke(ax, shoulder, ex, ey, 2.9, kit[0])
+        stroke(ex, ey, hx, hy, 2.32, official ? kit[0] : skin)
+        ellipse(hx, hy, keeper ? 2.4 : 1.45, keeper ? 2.5 : 1.4, keeper ? '#fff' : skin)
+      }
     }
-    const boundary = r.batterRuns >= 4
-    const duration = r.batterRuns === 6 ? 1.09 : boundary ? 1.06 : r.batterRuns ? 0.8 : 0.41
-    if (dt > duration) return null
-    const f = dt / duration
-    const range = boundary ? 56 : r.batterRuns ? 14 + 6 * r.batterRuns : 3.7
-    const x = sign * range * (1 - (1 - f) ** 1.35)
-    const z = -8.5 + f * (boundary ? 13 + (r.seq % 3) * 4 : 10)
-    const travel = dt * (r.batterRuns === 6 ? 3.4 : 1.6)
-    const h =
-      r.batterRuns === 6
-        ? Math.max(0, 0.57 + 18.1 * travel - 4.905 * travel * travel)
-        : Math.max(0.04, 0.54 - 4.905 * travel * travel, 0.27 * (1 - f) * Math.abs(Math.sin(14 * travel)))
-    return project(x, z, h)
+    const head = shoulder - 4.25 + (signal === 'walk' ? 1.5 : 0)
+    ellipse(dx, head, 3, 3.52, shade)
+    ellipse(dx - 0.62, head + 0.18, 2.48, 2.89, skin)
+    ellipse(dx, head - 1.92, pads ? 3.68 : 3.3, pads ? 3.2 : 2.53, kit[2])
+    stroke(dx - 3.5, head - 1.2, dx + 1, head - 1.1, 1.1, kit[3])
+    if (pads) {
+      stroke(dx - 3, head + 0.25, dx + 2, head + 0.22, 0.75, kit[2])
+      stroke(dx - 2.9, head + 1.6, dx + 1.5, head + 1.6, 0.65, kit[2])
+    }
+    if (official) stroke(dx - 5, head - 1, dx + 5, head - 1, 1.55, '#fff')
+    c.restore()
   }
-  function action(t, r) {
-    const bowling = r.target ? blue : red,
-      batting = r.target ? red : blue
-    const run = clamp((t - 1.14) / 1.1)
-    const running = r.totalRuns > 0 && r.batterRuns < 4 && !['wide', 'no-ball'].includes(r.extraType)
-    const sign = r.seq % 2 ? 1 : -1
-    const stride = Math.sin(t * 20)
-    for (const [x, z] of field) {
-      const chase = sign * x > 0 && !r.wicket && r.totalRuns > 0 && run > 0
-      person(
-        chase ? x + sign * run * 3.5 : x,
-        z,
-        bowling,
-        'field',
-        t,
-        chase ? stride : 0,
-        chase ? sign * 0.43 : 0,
-      )
+
+  function action(t, p, zoom) {
+    const { r, side, kind } = p
+    const bowling = r.target ? blue : red, batting = r.target ? red : blue
+    const dt = t - CONTACT
+    const stop = t - p.result
+    const stride = Math.sin(t * 19)
+    const appeal = kind === 'lbw' && dt > 0.16 && dt < 1.4
+    const out = r.wicket && stop >= 0
+    const signal = out ? 'out' : stop >= 0 && (p.boundary || r.extraType) ? kind : ''
+    const celebrate = out && stop > 0.25
+    const actors = []
+    const add = (x, z, ...rest) => actors.push([x, z, ...rest])
+    field.forEach(([a, b], i) => {
+      if (i !== p.fielder) {
+        const follow = dt > 0 && Math.sign(a) === side && (p.runs || p.boundary)
+        const f = follow ? smooth(dt / 1.1) : 0
+        add(a + side * 2.4 * f, b, bowling, 'field', {
+          stride: follow && f < 1 ? stride : 0,
+          lean: follow && f < 1 ? side * 0.4 : 0,
+          bend: dt < 0 ? smooth(t) * 0.2 : 0,
+          signal: (appeal || celebrate) && i < 3 ? 'appeal' : '',
+        })
+        return
+      }
+      const [x, z, f] = chasePosition(p, t)
+      const hands = dt - p.flight
+      const catching = p.caught && hands > -0.3
+      const bending = p.runs && Math.abs(hands) < 0.24
+      const throwing = p.runs && hands >= 0.18 && hands < 0.48
+      const moving = f > 0 && f < 1
+      add(x, z, bowling, 'field', {
+        stride: moving ? stride : 0, lean: moving ? 0.45 * side : 0,
+        bend: bending ? 1 - smooth(Math.abs(hands) / 0.24) : 0,
+        jump: catching ? 3 * (1 - smooth(Math.abs(hands) / 0.28)) : 0,
+        phase: hands,
+        signal: catching ? 'catch' : throwing ? 'throw' : bending ? 'pick' : '',
+      })
+    })
+    add(-17, -9, umpire, 'umpire')
+    const gather = p.runs ? smooth(dt / 1.15) : 0
+    const keeperX = kind === 'wide' ? 1.85 * side * smooth((dt + 0.28) / 0.49) :
+      p.r.wicket ? -0.84 * smooth((dt + 0.32) / 0.46) : 0
+    add(keeperX, mix(-15, -11.9, gather), bowling, 'keeper', {
+      bend: appeal || celebrate ? 0 : 0.62,
+      signal: appeal || celebrate ? 'appeal' : '',
+      stride: gather > 0 && gather < 1 ? stride : 0,
+    })
+    const run = running(p, t)
+    const moving = p.runs && t >= CONTACT + 0.18
+    const walk = out ? clamp((stop - 0.42) / 1.5) : 0
+    const stance = kind === 'lbw' ? 0.23 : kind === 'bowled' ? 0.48 + 0.55 * smooth((dt + 0.28) / 0.3) : 0.44
+    const lane = p.runs ? smooth((dt - 0.08) / 0.44) : 0
+    add(mix(stance, -1.04, lane) - 4.8 * walk,
+      mix(STRIKE, 9.45, run.u) + walk * 1.6 - 0.8 * lane * (1 - run.u),
+      batting, moving || walk > 0 ? 'runner' : 'bat', {
+        phase: t, signal: walk ? 'walk' : kind, stride: walk ? Math.sin(stop * 12) * 0.65 : run.stride,
+        face: moving ? -run.forward : 1,
+        lean: moving ? 0.32 : walk ? -0.44 : -0.33,
+        bend: moving ? run.turn * 0.75 : p.pad ? 0.42 * smooth((dt + 0.18) / 0.22) : 0,
+      })
+    add(1.65, mix(9.46, -9.47, run.u), batting, 'runner', {
+      stride: -run.stride, face: run.forward, bend: run.turn * 0.75, lean: moving ? 0.35 : 0,
+    })
+    const step = smooth((t - RELEASE) / 0.56)
+    add(0.28 + step * 1.46, 14.8, umpire, 'umpire', { signal, phase: stop })
+    const endZ = kind === 'no-ball' ? 7.8 : 9
+    const followThrough = smooth((t - RELEASE) / 0.66)
+    add(-1.12 - 1.08 * followThrough, mix(17.5, endZ, clamp(t / RELEASE)) - 5.5 * followThrough,
+      bowling, t < 1.51 ? 'bowler' : 'field', {
+        phase: t, stride: t < 1.37 ? stride : 0,
+        lean: 0.27 + Math.sin(pi * clamp((t - RELEASE) / 0.4)) * 0.56,
+        jump: 2.1 * Math.sin(pi * clamp((t - 0.55) / 0.31)),
+        signal: appeal || celebrate ? 'appeal' : '',
+      })
+    actors.sort((a, b) => a[1] - b[1])
+    let nearStumps = false, farStumps = false
+    for (const actor of actors) {
+      if (!farStumps && actor[1] > STUMPS) {
+        stumps(STUMPS, kind === 'bowled' ? dt - 0.06 : -1)
+        farStumps = true
+      }
+      if (!nearStumps && actor[1] > -STUMPS) {
+        stumps(-STUMPS)
+        nearStumps = true
+      }
+      person(...actor)
     }
-    person(-17, -9, umpire, 'umpire', t)
-    person(0, -16.5, bowling, 'keeper', t, 0, 0.08)
-    stumps(-10)
-    person(
-      0.35,
-      running ? mix(-8.5, 8.8, smooth(run)) : -8.5,
-      batting,
-      'bat',
-      r.wicket ? Math.min(0.73, t) : t,
-      running && run > 0 ? stride : 0,
-      -0.32,
-    )
-    stumps(10)
-    person(
-      2.6,
-      running ? mix(8.5, -8.7, smooth(run)) : 8.5,
-      batting,
-      'runner',
-      0,
-      running && run > 0 ? -stride : 0,
-    )
-    person(0.05, 14.8, umpire, 'umpire', t)
-    person(
-      -1.22,
-      17.5 - 8.5 * clamp(t / 0.54) - 5.6 * smooth((t - 0.54) / 0.65),
-      bowling,
-      'bowler',
-      t,
-      t < 1.04 ? stride : 0,
-      0.3 + Math.sin(pi * clamp((t - 0.5) / 0.35)) * 0.6,
-    )
-    let prev
-    for (let j = 12; j >= 0; j--) {
-      const p = flight(t - j * 0.013, r)
-      if (p && prev)
-        stroke(
-          prev[0],
-          prev[1],
-          p[0],
-          p[1],
-          (13 - j) * 0.27,
-          'rgba(255,250,178,' + (0.83 - j * 0.065) + ')',
-        )
-      prev = p
+    // Trace the pad impact separately from the real ball. Stumps stay upright.
+    if (kind === 'lbw' && dt >= 0 && dt < 1.58) {
+      const [x, y] = project(0, STRIKE, 0.36)
+      const [u, v] = project(0, STUMPS, 0.43)
+      c.save()
+      c.globalAlpha = 1 - smooth((dt - 1.15) / 0.43)
+      c.setLineDash([1.2, 1.15])
+      stroke(x, y, u, v, 1.2, '#fd3e37')
+      c.setLineDash([])
+      c.beginPath()
+      c.arc(x, y, 3.1 + smooth(dt / 0.4) * 1.6, 0, 2 * pi)
+      c.lineWidth = 0.85
+      c.strokeStyle = '#ffe785'
+      c.stroke()
+      c.restore()
     }
-    if (prev) {
-      c.shadowColor = '#ffc945'
-      c.shadowBlur = 7
-      ellipse(prev[0], prev[1], 3.45, 3.45, '#fff')
+    const pos = ball(p, t)
+    if (pos && t < p.end - 0.74) {
+      const [bx, by] = project(...pos)
+      const [sx, sy] = project(pos[0], pos[1])
+      const airborne = clamp(pos[2] / 9)
+      const radius = (4.05 + 1.15 * airborne) / Math.sqrt(zoom)
+      ellipse(sx, sy, radius * 1.35, radius * 0.58, 'rgba(15,25,14,' + (0.56 - 0.4 * airborne) + ')')
+      const steps = p.boundary || p.caught ? 20 : 11
+      let prev
+      for (let i = steps; i >= 0; i--) {
+        const earlier = ball(p, t - i * 0.012)
+        if (!earlier) continue
+        const point = project(...earlier)
+        const f = 1 - i / steps
+        if (prev) {
+          const color = p.kind === 'six' ? '255,211,78' : '253,255,222'
+          stroke(prev[0], prev[1], point[0], point[1], radius * 1.38 * f, 'rgba(' + color + ',' + 0.84 * f + ')')
+        }
+        prev = point
+      }
+      c.shadowColor = '#ffd14c'
+      c.shadowBlur = 6
+      ellipse(bx, by, radius, radius, '#fff')
       c.shadowBlur = 0
+      if (dt >= 0 && dt < 0.13 && !r.extraType && !r.wicket) {
+        const [x, y] = project(0, STRIKE, 0.54)
+        ellipse(x, y, 5, 5, 'rgba(255,230,153,' + 0.6 * (1 - dt / 0.13) + ')')
+      }
+    }
+    if (p.boundary && stop >= 0 && stop <= 0.8) {
+      const [x, y] = project(p.x, p.z, kind === 'six' ? 5.4 : 0)
+      c.save()
+      c.globalAlpha = 1 - smooth(stop / 0.8)
+      for (let i = 0; i < 9; i++) {
+        const theta = i * 2.4
+        const d = 5 + (12 + i * 3.4) * smooth(stop / 0.63)
+        const u = x + Math.cos(theta) * d, v = y + Math.sin(theta) * d * 0.52
+        stroke(u, v, u + 2 * Math.cos(theta), v + Math.sin(theta), 2.45, '#ffe178')
+      }
+      c.restore()
     }
   }
   // Small pin lights in the crowd and moving team flags near the camera.
@@ -281,10 +426,19 @@ function pitchScene(c) {
       c.restore()
     }
   }
-  return (r, t, clock) => {
+  return (p, t, clock) => {
     c.clearRect(0, 0, 1860, 846)
-    action(t, r)
-    fans(clock, r.wicket || r.batterRuns >= 4 ? Math.sin(pi * clamp((t - 1.08) / 1.28)) : 0)
+    c.save()
+    const ready = backdrop.complete && backdrop.naturalWidth
+    const cam = ready ? camera(p, t, width) : { x: 930, y: 517, zoom: 1 }
+    c.translate(930, 517)
+    c.scale(cam.zoom, cam.zoom)
+    c.translate(-cam.x, -cam.y)
+    if (ready) c.drawImage(backdrop, 0, 0, 1860, 846)
+    action(t, p, cam.zoom)
+    const cheer = p.r.wicket || p.boundary ? Math.sin(pi * clamp((t - p.result) / 1.25)) : 0
+    fans(clock, cheer)
+    c.restore()
   }
 }
 
@@ -293,12 +447,18 @@ export function createStadium({ $, icon, read, save, notify }) {
     canvas = $('playfield'),
     tag = $('callout')
   const ctx = canvas.getContext('2d')
-  const draw = ctx && pitchScene(ctx)
+  const backdrop = new Image()
+  backdrop.src = new URL('./stands.webp', import.meta.url).href
+  const draw = ctx && pitchScene(ctx, backdrop)
   let paused = read('kb-paused', matchMedia('(prefers-reduced-motion: reduce)').matches)
   let compact = read('kb-compact', false)
   let expanded = false,
     visible = true,
     current = null,
+    latest = null,
+    liveStart = 0,
+    replaying = false,
+    replayPausedAt = null,
     online = false,
     playing = false
   let start = -3000,
@@ -316,7 +476,8 @@ export function createStadium({ $, icon, read, save, notify }) {
     $(id).innerHTML = icon(name)
   }
   function canPlay() {
-    return online && visible && !document.hidden && !compact && !paused
+    return (online || replaying) && visible && !document.hidden && !compact &&
+      (replaying ? replayPausedAt === null : !paused)
   }
   function sound() {
     if (!playing || !canPlay()) {
@@ -340,41 +501,61 @@ export function createStadium({ $, icon, read, save, notify }) {
     button('audio', playing ? 'sound' : 'mute', playing ? 'Mute crowd' : 'Turn on crowd sound')
     sound()
   }
+  function backToLive() {
+    replaying = false
+    compact = read('kb-compact', false)
+    if (compact && expanded) focusMode(false)
+    replayPausedAt = null
+    current = latest
+    start = liveStart
+    sounded = true
+    cheer.pause()
+    refresh()
+  }
+  $('go-live').onclick = backToLive
   function animate(now) {
     if (!canPlay() || !current || !draw) return
     frame = requestAnimationFrame(animate)
-    if (now - previousTime < 32) return
+    if (now - previousTime < 16) return
     previousTime = now
-    const t = Math.max(0, (now - start) / 1000)
-    draw(current, t, now / 1000)
-    const big = current.wicket || current.batterRuns >= 4
-    const show = big && t > 1.08 && t < 2.38
-    if (show && tag.hidden) {
-      tag.textContent = current.wicket ? 'WICKET' : current.batterRuns === 6 ? 'SIX!' : 'FOUR!'
-      tag.dataset.type = current.wicket ? 'wicket' : 'boundary'
-      tag.hidden = false
-      if (playing && !sounded) {
-        cheer.currentTime = 0
-        cheer.play().catch(() => {})
-        sounded = true
-      }
-    } else if (!show) tag.hidden = true
+    // An explicit replay runs at 70% speed. Live scores keep arriving independently.
+    const t = Math.max(0, (now - start) / 1000) * (replaying ? 0.7 : 1)
+    if (replaying && t >= current.end) {
+      backToLive()
+      return
+    }
+    draw(current, Math.min(t, current.end), now / 1000)
+    const label = t < current.end - 0.18 ? call(current, t) : ''
+    if (label !== tag.textContent || tag.hidden !== !label) {
+      tag.textContent = label
+      tag.dataset.type = current.r.wicket ? 'wicket' : current.boundary ? 'boundary' : 'run'
+      tag.hidden = !label
+    }
+    if (playing && !sounded && (current.r.wicket || current.boundary) && t >= current.result && t < current.end) {
+      sounded = true
+      cheer.currentTime = 0
+      cheer.play().catch(() => {})
+    }
   }
   function refresh() {
     cancelAnimationFrame(frame)
     tag.hidden = true
     hero.classList.toggle('stadium', !compact)
     hero.classList.toggle('expanded', expanded)
+    hero.classList.toggle('replaying', replaying)
+    $('replay-board').hidden = !replaying
+    $('mode').hidden = replaying
     $('mode').setAttribute('aria-label', compact ? 'Stadium view' : 'Compact score view')
     $('mode').title = compact ? 'Show animated stadium' : 'Show compact score'
     $('mode').innerHTML =
       icon(compact ? 'live' : 'card') + '<span>' + (compact ? 'Stadium view' : 'Compact') + '</span>'
     for (const id of ['motion', 'audio', 'expand']) $(id).hidden = compact
-    $('audio').disabled = paused
-    button('motion', paused ? 'play' : 'pause', paused ? 'Play animation' : 'Pause animation')
+    const stopped = replaying ? replayPausedAt !== null : paused
+    $('audio').disabled = stopped
+    button('motion', stopped ? 'play' : 'pause', stopped ? 'Play animation' : 'Pause animation')
     button('expand', expanded ? 'shrink' : 'expand', expanded ? 'Exit stadium view' : 'Expand stadium')
-    if (canPlay()) frame = requestAnimationFrame(animate)
-    else if (current && draw && !compact) draw(current, 0, 0)
+    if (canPlay() && current) frame = requestAnimationFrame(animate)
+    else if (current && draw && !compact && !replaying) draw(current, 0, 0)
     sound()
   }
   function focusMode(active) {
@@ -386,11 +567,21 @@ export function createStadium({ $, icon, read, save, notify }) {
   }
   $('expand').onclick = () => focusMode(!expanded)
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && expanded && !document.querySelector('dialog[open]')) focusMode(false)
+    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return
+    if (expanded) focusMode(false)
+    else if (replaying) backToLive()
   })
   $('motion').onclick = () => {
-    paused = !paused
-    save('kb-paused', paused)
+    if (replaying) {
+      if (replayPausedAt === null) replayPausedAt = performance.now()
+      else {
+        start += performance.now() - replayPausedAt
+        replayPausedAt = null
+      }
+    } else {
+      paused = !paused
+      save('kb-paused', paused)
+    }
     refresh()
   }
   $('mode').onclick = () => {
@@ -407,14 +598,34 @@ export function createStadium({ $, icon, read, save, notify }) {
   document.addEventListener('visibilitychange', refresh)
   refresh()
   return {
+    replay(r) {
+      if (!draw) return notify('Animation is unavailable in this browser.', 'error')
+      compact = false
+      replaying = true
+      replayPausedAt = null
+      current = plan(r)
+      start = performance.now()
+      sounded = false
+      $('replay-over').textContent = 'Replay · ' + (r.over - 1) + '.' + r.delivery + ' · #' + r.seq
+      $('replay-pair').textContent = r.bowler + ' to ' + r.batter
+      refresh()
+      hero.scrollIntoView({ block: 'center', behavior: 'instant' })
+      $('go-live').focus({ preventScroll: true })
+    },
     synchronize(r, connected) {
-      const changed = online !== connected || !current
-      if (r && (!current || r.seq !== current.seq || r.timestamp !== current.timestamp)) {
-        start = connected ? performance.now() : -3000
-        sounded = false
-        current = r
+      const changed = online !== connected || !latest
+      const fresh = r && (!latest || r.seq !== latest.r.seq || r.timestamp !== latest.r.timestamp)
+      if (fresh) latest = plan(r)
+      if (fresh || (connected && !online)) {
+        liveStart = performance.now()
+        if (!replaying) {
+          start = liveStart
+          sounded = false
+          current = latest
+        }
       }
       online = connected
+      if (replaying) return
       if (changed) refresh()
       else if (!canPlay() && current && draw && !compact && visible) draw(current, 0, 0)
     },

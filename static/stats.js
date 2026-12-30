@@ -17,6 +17,13 @@ const overs = (n) => Math.floor(n / 6) + '.' + (n % 6)
 const rate = (runs, n, factor) => (n ? ((factor * runs) / n).toFixed(2) : '–')
 const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
 
+function dismissal(x) {
+  if (x.dismissal === 'lbw') return 'LBW'
+  if (x.dismissal === 'caught') return x.fielder ? 'Caught by ' + x.fielder : 'Caught'
+  if (x.dismissal === 'bowled') return 'Bowled'
+  return 'Wicket'
+}
+
 export function badge(x) {
   const kind = x.wicket
     ? 'out'
@@ -30,7 +37,7 @@ export function badge(x) {
   const label = x.wicket
     ? 'W'
     : ({ wide: 'Wd', 'leg-bye': 'Lb', bye: 'B', 'no-ball': 'Nb' }[x.extraType] ?? x.totalRuns)
-  return `<span class="ball ${kind}" title="${esc(x.wicket ? 'Wicket' : x.extraType || count(x.totalRuns, 'run'))}">${esc(label)}</span>`
+  return `<span class="ball ${kind}" title="${esc(x.wicket ? dismissal(x) : x.extraType || count(x.totalRuns, 'run'))}">${esc(label)}</span>`
 }
 
 export function stands(rows) {
@@ -83,8 +90,8 @@ function table(rows, batting, live) {
           const values = batting ? batLine(mine) : bowlLine(mine)
           const active = batting && n === r.pair[0]
           const marker = active ? icon('bat') : !batting && live ? icon('ball') : ''
-          const out = batting && mine.some((x) => x.wicket)
-          return `<tr><th scope="row"><button class="player" data-player="${esc(n)}" data-role="${key}" data-innings="${r.innings}">${esc(n)}${marker}${active ? '<span class="sr"> on strike</span>' : ''}</button>${out ? '<small>out</small>' : ''}</th>${values.map((v) => '<td>' + v + '</td>').join('')}</tr>`
+          const out = batting && mine.find((x) => x.wicket)
+          return `<tr><th scope="row"><button class="player" data-player="${esc(n)}" data-role="${key}" data-innings="${r.innings}">${esc(n)}${marker}${active ? '<span class="sr"> on strike</span>' : ''}</button>${out ? '<small>' + esc(dismissal(out)) + '</small>' : ''}</th>${values.map((v) => '<td>' + v + '</td>').join('')}</tr>`
         })
         .join('')}</tbody></table>`
 }
@@ -126,7 +133,7 @@ export function scorecard(rows) {
         .filter((x) => x.wicket)
         .map(
           (x) =>
-            `<div class="fall"><b>${x.score}/${x.wickets}</b> ${esc(x.batter)} <small>${x.overs} ov</small></div>`,
+            `<div class="fall"><b>${x.score}/${x.wickets}</b> ${esc(x.batter)} · ${esc(dismissal(x))} <small>${x.overs} ov</small></div>`,
         )
         .join('') || 'None yet'
     }
@@ -162,7 +169,8 @@ export function analysis(rows) {
 export function feedRow(x) {
   const text =
     x.commentary ||
-    `${x.bowler} to ${x.batter} · ${x.wicket ? 'Wicket' : x.extraType || count(x.totalRuns, 'run')}`
+    `${x.bowler} to ${x.batter} · ${x.wicket ? dismissal(x) : x.extraType || count(x.totalRuns, 'run')}`
   return `<div class="row" data-seq="${x.seq}"><div class="position">${x.over - 1}.${x.delivery}<small>#${x.seq}</small></div>
-        ${badge(x)}<div><span class="line">${esc(text)}</span>${x.complete ? `<small>End of over ${x.over} · ${count(x.overRuns, 'run')}</small>` : ''}</div></div>`
+        ${badge(x)}<div><span class="line">${esc(text)}</span>${x.complete ? `<small>End of over ${x.over} · ${count(x.overRuns, 'run')}</small>` : ''}</div>
+        <button type="button" class="replay-ball" title="Replay delivery" aria-label="Replay ${x.over - 1}.${x.delivery} · ${esc(x.wicket ? dismissal(x) : x.extraType || count(x.totalRuns, 'run'))} · #${x.seq}">${icon('play')}</button></div>`
 }

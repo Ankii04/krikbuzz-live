@@ -1,6 +1,6 @@
 # Krikbuzz Live · Stadium view
 
-Follow a continuously simulated T10 between Mumbai Tide and Delhi Fire from a seat behind the bowler. The scoreboard uses the server’s recorded deliveries. The animation illustrates each outcome. The simulator does not track real players or ball locations.
+Follow a continuously simulated T10 between Mumbai Tide and Delhi Fire from a seat behind the bowler. The scoreboard uses the server’s recorded deliveries. Each ball drives the stadium animation, commentary and scorecard. The simulator does not track real players or ball locations.
 
 [Stadium preview with sound](media/stadium.mp4) · [Mobile](media/mobile.png) · [Change report](REVIEW.md) · [API](API.md) · [Engineering walkthrough](ARCHITECTURE.md) · [Original research](RESEARCH.md)
 
@@ -27,10 +27,12 @@ python -m pip install -r requirements.txt
 python server.py
 ```
 
-Open [the local match](http://127.0.0.1:8080). Stop with Ctrl+C. Leave the server running while testing. Use the virtual environment's Python for every command below. If another copy is running, stop it before reusing the same SQLite file. The server reads shell environment variables listed in `.env.example`. The app has no dotenv loader. Keep secrets off the client. This package was tested locally. The original hosted service was left untouched.
+Open [the local match](http://127.0.0.1:8080). Stop with Ctrl+C. Leave the server running while testing. Use the virtual environment's Python for every command below. If another copy is running, stop it before reusing the same SQLite file. The server reads shell environment variables listed in `.env.example`. The app has no dotenv loader. Keep secrets off the client. This package was tested locally. The public demo uses the same simulator.
 
 ## What to try
 
+- Under **Ball by ball**, press the play button on a delivery to watch it at 70% speed. Filter for boundaries or wickets to find highlights. **End replay** returns to the current delivery. Live scoring continues while you watch.
+- A six carries over the rope. A four bounces before reaching it. The batters turn and run once, twice or three times while a fielder collects the ball and throws it back. Bowled breaks the stumps, LBW shows a pad deflection and an appeal, and a catch ends in the fielder's hands.
 - Watch the first over. The speaker enables crowd ambience and cheers. The corners icon expands the stadium. Escape or the same button returns to the match centre. Rotate a phone to landscape for a wider view.
 - Pause the animation without losing the score. Compact hides the field. Saved preferences include compact view, motion and theme. Reduced motion defaults to a static scene. Sound starts off.
 - Tap a player for an innings snapshot. Switch between the live feed, scorecard, analysis and chat. Filter commentary to boundaries, wickets or highlights. Results lists completed matches.
@@ -54,6 +56,8 @@ Verify the admin simulation route using the bearer token from login. Neither fix
 All signups are fans. To provision an administrator, register a controlled account first. Verify its identity out of band. From an operator-only SQLite console on the configured database, run a parameterized update equivalent to `UPDATE users SET role='admin' WHERE id=?` with the verified numeric ID. Do not expose that console publicly. Never ship default passwords.
 
 ## Local verification
+
+Run the animation tests with Node 22.12 or newer using `node --test test_play.mjs`. Node is optional for the server.
 
 ```sh
 python -m unittest -v

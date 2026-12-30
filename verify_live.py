@@ -38,10 +38,14 @@ async def main():
                 await c.post(root + "ask", json={"question": question})
             ).json()
             assert ("#" in result["answer"]) == ("scorer" in question), result
-        await asyncio.sleep(5)
-        after = await state()
-        seq = after["state"]["seq"]
-        assert seq >= start + 2
+        # Singles and triples now have different lengths. Wait for two events.
+        async with asyncio.timeout(18):
+            while True:
+                after = await state()
+                seq = after["state"]["seq"]
+                if seq >= start + 2:
+                    break
+                await asyncio.sleep(1)
         history = (await (await c.get(root + "balls?since=" + str(start))).json())[
             "balls"
         ]

@@ -104,7 +104,11 @@ async def commentary(session, r):
 
 async def delivery_line(session, r):
     event = (
-        "Wicket"
+        {
+            "bowled": "Bowled",
+            "lbw": "Out LBW",
+            "caught": f"Caught by {r.get('fielder')}",
+        }.get(r.get("dismissal"), "Wicket")
         if r["wicket"]
         else r["extraType"]
         or ["Dot ball", "Single", "Two runs", "Three runs", "Four", None, "Six"][
