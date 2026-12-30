@@ -1,17 +1,43 @@
-const files = ['/', '/style.css', '/app.js', '/manifest.webmanifest', '/icon.svg']
-self.oninstall = e => e.waitUntil(caches.open('kb2').then(c => c.addAll(files)))
-self.onfetch = e => {
-    if (files.includes(new URL(e.request.url).pathname)) e.respondWith(fetch(e.request).catch(() => caches.match(e.request)))
+const CACHE = 'kb-centre-2'
+const files = [
+  '/',
+  '/style.css',
+  '/app.js',
+  '/stats.js',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/inter.woff2',
+  '/stadium.webp',
+  '/stands.webp',
+  '/stadium.js',
+]
+self.oninstall = (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(files)))
+self.onactivate = (e) =>
+  e.waitUntil(
+    (async () => {
+      for (const k of await caches.keys()) {
+        if (k === 'kb2' || (k.startsWith('kb-centre-') && k !== CACHE)) await caches.delete(k)
+      }
+      await clients.claim()
+    })(),
+  )
+self.onfetch = (e) => {
+  const url = new URL(e.request.url)
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !files.includes(url.pathname)) return
+  e.respondWith(fetch(e.request).catch(async () => (await caches.open(CACHE)).match(url.pathname)))
 }
-self.onpush = e => {
-    const event = e.data.json()
-    e.waitUntil(self.registration.showNotification('Wicket · ' + event.team, {
-        body: event.batter + ' out · ' + event.score + '/' + event.wickets + ' after ' + event.overs + ' overs',
-        tag: 'wicket-' + event.seq,
-        icon: '/icon.svg'
-    }))
+self.onpush = (e) => {
+  const event = e.data.json()
+  e.waitUntil(
+    self.registration.showNotification('Wicket · ' + event.team, {
+      body:
+        event.batter + ' out · ' + event.score + '/' + event.wickets + ' after ' + event.overs + ' overs',
+      tag: 'wicket-' + event.seq,
+      icon: '/icon.svg',
+    }),
+  )
 }
-self.onnotificationclick = e => {
-    e.notification.close()
-    e.waitUntil(clients.openWindow('/'))
+self.onnotificationclick = (e) => {
+  e.notification.close()
+  e.waitUntil(clients.openWindow('/'))
 }

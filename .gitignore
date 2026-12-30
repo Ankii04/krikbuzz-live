@@ -6,3 +6,5 @@ __pycache__/
 *.lockfile
 
 media/page@*.webm
+
+.ruff_cache/

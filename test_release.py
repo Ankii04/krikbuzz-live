@@ -48,7 +48,7 @@ class Release(unittest.IsolatedAsyncioTestCase):
             )
             first = delivery({}, "4")
             line = await companion.commentary(session, first)
-            self.assertEqual(line, f'Four! {first["bowler"]} to {first["batter"]}.')
+            self.assertEqual(line, f"Four! {first['bowler']} to {first['batter']}.")
             self.assertNotIn(first["batter"], received[0])
             self.assertIn(
                 "Tester",
@@ -128,8 +128,9 @@ class Release(unittest.IsolatedAsyncioTestCase):
                 if event["type"] == "alerts":
                     self.assertTrue(event["enabled"])
                     break
-            with patch.object(alerts, "webpush") as push, patch.object(
-                server, "delivery", lambda prev: delivery(prev, "W")
+            with (
+                patch.object(alerts, "webpush") as push,
+                patch.object(server, "delivery", lambda prev: delivery(prev, "W")),
             ):
                 while not server.last["end"]:
                     server.tick()
@@ -180,7 +181,9 @@ class Release(unittest.IsolatedAsyncioTestCase):
         response.headers = {"Retry-After": "20"}
         with patch.dict(os.environ, AI_KEY="fixture"):
             for _ in range(2):
-                result = await companion.ask(session, "Top scorer", [delivery({}, "4")])
-                self.assertIn("4 runs", result)
+                result = await companion.ask(
+                    session, "Which batter leads?", [delivery({}, "4")]
+                )
+                self.assertEqual(result, companion.UNKNOWN)
         self.assertEqual(session.post.call_count, 1)
         self.assertGreater(provider.pause_until, 0)

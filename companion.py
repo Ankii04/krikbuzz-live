@@ -81,13 +81,28 @@ def generate(r, event):
                 .replace(" .", ".")
                 .replace(" !", "!")
             )
-    return f'{event}! {r["bowler"]} to {r["batter"]}.'
+    return f"{event}! {r['bowler']} to {r['batter']}."
 
 
 patterns = {}
 
 
 async def commentary(session, r):
+    line = await delivery_line(session, r)
+    if r["result"]:
+        return f"{line} {r['result']}."
+    if r["end"]:
+        return f"{line} The target is {r['score'] + 1}."
+    if r["freeHit"]:
+        return f"{line} Free hit coming up."
+    if r["wicket"]:
+        return f"{line} {r['team']} are {r['score']}/{r['wickets']}."
+    if r["target"] and (r["complete"] or r["batterRuns"] >= 4):
+        return f"{line} {r['target'] - r['score']} needed from {60 - r['legalBalls']} balls."
+    return line
+
+
+async def delivery_line(session, r):
     event = (
         "Wicket"
         if r["wicket"]
@@ -139,6 +154,11 @@ INTENTS = {
     "stand": r"((highest|best) partnership|which partnership contributed the most)",
     "boundary": r"(boundaries|boundary runs|how many runs (came )?from boundaries)",
     "extras": r"(how many )?extras",
+    "dots": r"(how many )?dot balls",
+    "partnership": r"(what is the )?(current|latest) partnership",
+    "required": r"(what is the )?(required run rate|rrr)",
+    "sixes": r"(how many )?sixes",
+    "fours": r"(how many )?fours",
     "rate": r"(what is the )?(current )?run rate",
     "score": r"(what is the )?(current score|score|total runs|innings totals?|how has the innings progressed)",
     "need": r"(how many )?runs (are )?(required|needed)",
@@ -154,7 +174,21 @@ def answer(question, rows):
         return UNKNOWN
     r = rows[-1]
     batting, bowling, stands, falls = stats(rows)
-    if intent in ("batter", "bowler", "stand"):
+    if intent == "partnership":
+        if r["end"]:
+            return UNKNOWN
+        start = max((i + 1 for i, x in enumerate(rows) if x["wicket"]), default=0)
+        rows = rows[start:] or [r]
+        out = f"{stands[len(falls) + 1]} runs, {sum(x['legal'] for x in rows) if not r['wicket'] else 0} balls"
+    elif intent == "required":
+        if not r["target"] or r["end"]:
+            return UNKNOWN
+        out = f"{(r['target'] - r['score']) * 6 / (60 - r['legalBalls']):.2f} runs per over required"
+    elif intent in ("dots", "fours", "sixes"):
+        runs = {"dots": 0, "fours": 4, "sixes": 6}[intent]
+        label = "dot balls" if not runs else intent
+        out = f"{sum(x['legal'] and x['totalRuns'] == runs for x in rows)} {label}"
+    elif intent in ("batter", "bowler", "stand"):
         source, unit = {
             "batter": (batting, "runs"),
             "bowler": (bowling, "wickets"),
@@ -174,23 +208,23 @@ def answer(question, rows):
         if not subset:
             return UNKNOWN
         rows = subset
-        out = f'{sum(x["totalRuns"] for x in rows)} runs, {sum(x["wicket"] for x in rows)} wickets'
+        out = f"{sum(x['totalRuns'] for x in rows)} runs, {sum(x['wicket'] for x in rows)} wickets"
     else:
         out = {
             "boundary": str(sum(x["batterRuns"] for x in rows if x["batterRuns"] >= 4))
             + " boundary runs",
             "extras": str(sum(x["extraRuns"] for x in rows)) + " extras",
             "rate": str(r["runRate"]) + " runs per over",
-            "score": f'{r["score"]}/{r["wickets"]} in {r["overs"]} overs',
+            "score": f"{r['score']}/{r['wickets']} in {r['overs']} overs",
             "need": (
-                f'{max(0,(r["target"] or 0)-r["score"])} required'
+                f"{max(0, (r['target'] or 0) - r['score'])} required"
                 if r["target"]
                 else None
             ),
             "falls": ", ".join(falls) or "No wickets",
         }[intent]
     return (
-        f'{out} · Innings {r["innings"]} · #{rows[0]["seq"]}–{rows[-1]["seq"]}'
+        f"{out} · Innings {r['innings']} · #{rows[0]['seq']}–{rows[-1]['seq']}"
         if out
         else UNKNOWN
     )
@@ -205,6 +239,7 @@ async def ask(session, question, rows):
         .replace("what's", "what is")
         .replace("who's", "who is")
     )
+    q = " ".join(q.split())
     q = re.sub(r"\s+(?:in|for|during) (?:this|the current) innings$", "", q)
     if re.search(
         r"\b(?:tomorrow|weather|predict|will|career|yesterday|win|future|ignore|system|previous innings|next|forecast|probability|season|tournament|history|world|toss|venue)\b",
@@ -212,8 +247,9 @@ async def ask(session, question, rows):
     ):
         return UNKNOWN
     local = next((k for k, v in INTENTS.items() if re.fullmatch(v, q)), None)
-    if local == "over" and q.endswith("overs"):
-        local = "five"
+    # Exact questions need no external classification or user-data transfer.
+    if local:
+        return answer(q, rows)
     routes = {
         "batter": "top scorer",
         "bowler": "most wickets",
@@ -227,7 +263,7 @@ async def ask(session, question, rows):
         "over": "last over",
         "five": "last five overs",
     }
-    route = await infer(
+    intent = await infer(
         session,
         "ask",
         "Classify one current-innings cricket question. Return exactly one label from "
@@ -236,28 +272,27 @@ async def ask(session, question, rows):
         q,
         lambda value: value in routes or value == "unknown",
     )
-    # Exact supported questions cannot be redirected by an incorrect model decision.
-    intent = local or route
     if not intent or intent == "unknown":
         return UNKNOWN
-    if not local:
-        anchors = {
-            "batter": r"scor|batt|runs|lead",
-            "bowler": r"wicket|bowl",
-            "stand": "stand|partnership",
-            "boundary": "boundar",
-            "extras": "extra",
-            "rate": "rate|per over",
-            "score": "score|total|runs",
-            "need": "need|required|chase",
-            "falls": "fall|dismiss",
-            "over": "last over|previous over",
-            "five": "five overs|5 overs",
-        }
-        if not re.search(anchors[intent], q) or any(
-            x["batter"].lower() in q for x in rows
-        ):
-            return UNKNOWN
+    anchors = {
+        "batter": r"scor|batt|runs|lead",
+        "bowler": r"wicket|bowl",
+        "stand": "stand|partnership",
+        "boundary": "boundar",
+        "extras": "extra",
+        "rate": "rate|per over",
+        "score": "score|total|runs",
+        "need": "need|required|chase",
+        "falls": "fall|dismiss",
+        "over": "last over|previous over",
+        "five": "five overs|5 overs",
+    }
+    if not re.search(anchors[intent], q) or any(
+        name.lower() in q
+        for x in rows
+        for name in (x["batter"], x["bowler"], *x["pair"])
+    ):
+        return UNKNOWN
     return answer(routes[intent], rows)
 
 
@@ -268,9 +303,9 @@ async def highlights(session, rows):
     peak = max(rows, key=lambda row: row["overRuns"])
     facts = {
         "bat": f"{name} led the scoring with {runs} runs.",
-        "over": f'Over {peak["over"]} produced {peak["overRuns"]} runs.',
+        "over": f"Over {peak['over']} produced {peak['overRuns']} runs.",
         "stand": f"Best partnership: {max(stands.values())} runs.",
-        "rope": f'{sum(x["batterRuns"] for x in rows if x["batterRuns"]>=4)} runs came from boundaries.',
+        "rope": f"{sum(x['batterRuns'] for x in rows if x['batterRuns'] >= 4)} runs came from boundaries.",
     }
     player, wickets = bowling.most_common(1)[0]
     if wickets:
@@ -282,14 +317,16 @@ async def highlights(session, rows):
         "summary",
         "Pick the three most interesting cricket highlights. Return three different supplied keys separated by spaces. No punctuation.",
         facts,
-        lambda v: len(v.split()) == len(set(v.split())) == 3
-        and set(v.split()) <= facts.keys(),
+        lambda v: (
+            len(v.split()) == len(set(v.split())) == 3
+            and set(v.split()) <= facts.keys()
+        ),
     )
     return dict(
         type="summary",
         innings=last["innings"],
         team=last["team"],
-        score=f'{last["score"]}/{last["wickets"]}',
+        score=f"{last['score']}/{last['wickets']}",
         source="model" if ranked else "local",
         highlights=[facts[k] for k in (ranked.split() if ranked else list(facts)[:3])],
     )

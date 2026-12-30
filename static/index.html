@@ -1,13 +1,378 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Krikbuzz Live • T10</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.webmanifest">
-<header><div><strong><i>◒</i> Krikbuzz <em>LIVE</em></strong><span id="status" role="status">Connecting…</span><button id="login">Sign in</button></div></header>
-<main><h1 class="sr">Krikbuzz Live match centre</h1><div class="meta">T10 &nbsp; / &nbsp; SIMULATED SERIES <span id="time"></span></div>
-<section id="hero"><svg viewBox="0 0 540 240" aria-hidden="true" preserveAspectRatio="xMaxYMax slice">
-<defs><radialGradient id="light"><stop stop-color="#dcfff6" stop-opacity=".85"/><stop offset="1" stop-color="#50bfaf" stop-opacity="0"/></radialGradient><pattern id="seats" width="13" height="9" patternUnits="userSpaceOnUse"><circle cx="3" cy="4" r="1.3" fill="#7fd7bf"/><circle cx="9" cy="8" r="1" fill="#668b96"/></pattern><pattern id="bulb" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2.5" fill="white"/></pattern><g id="tower"><path d="M0 0V150" stroke="#749099" stroke-width="5"/><circle r="94" fill="url(#light)"/><rect x="-28" y="-14" width="56" height="28" fill="url(#bulb)"/></g></defs>
-<use href="#tower" transform="translate(234 100) rotate(9) scale(.65)"/><use href="#tower" transform="translate(475 48) rotate(-12)"/>
-<path d="M0 130 Q340 223 540 91V240H0" fill="#102a41" stroke="#649da1" stroke-width="4"/><path d="M0 134 Q340 227 540 95V240H0" fill="url(#seats)"/><path d="M0 162 Q340 242 540 135" fill="none" stroke="#102331" stroke-width="10"/><ellipse cx="286" cy="268" rx="310" ry="65" fill="#287a66" stroke="#aaf9bf" stroke-width="3"/><ellipse cx="286" cy="268" rx="230" ry="52" fill="none" stroke="#53ac86"/></svg>
-<div id="score" aria-live="polite">Loading match…</div><div id="strip"></div></section>
-<div class="grid"><article><nav aria-label="Match views"><button aria-pressed="true" class="on">Live feed</button><button>Scorecard</button><button>Fan chat</button></nav>
-<div id="feed"></div><div id="card" hidden></div><div id="chat" hidden><div id="log" role="log" aria-label="Fan messages"></div><form id="talk"><input aria-label="Chat message" maxlength="300" placeholder="Join the conversation" required><button>Send</button></form></div></article>
-<aside><article><h2>✦ &nbsp; Ask the match</h2><div id="answer" role="status">Answers from recorded deliveries</div><p><button class="chip">Top scorer</button> <button class="chip">Last over</button> <button class="chip">Extras</button></p><form id="ask"><input aria-label="Question" placeholder="Ask about this innings…" required><button>Ask</button></form><div class="actions"><button class="chipAlt" id="voice" hidden>Voice question</button><button class="chipAlt" id="alerts" hidden>Wicket alerts</button></div><small id="privacy"></small></article>
-<article><h2>Predict the over</h2><p id="next"></p><div id="choices"><button>0-5</button><button>6-10</button><button>11+</button></div><small>10 pts for exact · 3 for adjacent</small><p id="pick" role="status"></p><h3>Leaderboard</h3><div id="rank">Loading…</div></article><article id="summary" hidden></article></aside></div>
-</main><dialog aria-label="Fan account"><form id="auth"><h2>Fan account</h2><input id="email" type="email" required placeholder="Email" aria-label="Email"><input id="password" type="password" minlength="6" required placeholder="Password · 6+ characters" aria-label="Password"><input id="name" placeholder="Name for signup" maxlength="40" aria-label="Name for signup"><button value="login">Sign in</button><button value="signup">Create account</button><button type="button" id="close">Cancel</button><output></output></form></dialog><div id="error" role="alert"></div><script src="/app.js"></script></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10244e" />
+    <title>Krikbuzz Live · T10 match centre</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/stands.webp" as="image" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-user" viewBox="0 0 24 24">
+        <circle cx="12" cy="7.5" r="4" />
+        <path d="M4 21a8 7 0 0 1 16 0" />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M21 14a9 9 0 0 1-11-11 9.3 9.3 0 1 0 11 11Z" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4.3" />
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M19 10a7 7 0 1 0-14 0c0 5-2 5-2 7h18c0-2-2-2-2-7ZM10 20a2.5 2.5 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-share" viewBox="0 0 24 24">
+        <path d="m8 10.5 8-5M8 13.5l8 5" />
+        <circle cx="5" cy="12" r="3" />
+        <circle cx="18.5" cy="4.5" r="3" />
+        <circle cx="18.5" cy="19.5" r="3" />
+      </symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24">
+        <path d="M21 11.5a9.5 9.5 0 0 1-13.5 8.6L2 22l1.7-5A9.5 9.5 0 1 1 21 11.5Z" />
+        <path d="M8 12h.1m3.8 0h.1m3.8 0h.1" stroke-width="2.5" />
+      </symbol>
+      <symbol id="i-live" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="2" fill="currentColor" />
+        <path
+          d="M7.5 7.5a6.5 6.5 0 0 0 0 9m9 0a6.5 6.5 0 0 0 0-9M4.5 4.5a10.6 10.6 0 0 0 0 15m15 0a10.6 10.6 0 0 0 0-15"
+        />
+      </symbol>
+      <symbol id="i-card" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <path d="M3 9h18M9 9v11M3 14.5h18" />
+      </symbol>
+      <symbol id="i-stats" viewBox="0 0 24 24"><path stroke-width="3" d="M5 20v-7m7 7V4m7 16V9" /></symbol>
+      <symbol id="i-cup" viewBox="0 0 24 24">
+        <path d="M6 3h12v4q0 8-6 8T6 7ZM6 5H2q0 7 6 7m10-7h4q0 7-6 7m-4 3v5m-5 1h10" />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24">
+        <rect x="9" y="2" width="6" height="13" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0m-7 7v4" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.4" /></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M10 2C12 10 12 11 20 13 12 15 12 16 10 24 8 16 8 15 0 13 8 11 8 10 10 2ZM19 0Q20 4 24 5 20 6 19 10 18 6 14 5 18 4 19 0Z"
+        />
+      </symbol>
+      <symbol id="i-target" viewBox="0 0 24 24">
+        <circle cx="11" cy="13" r="9" />
+        <circle cx="11" cy="13" r="5" />
+        <path d="m11 13 10-10m-4-1v5h5" />
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></symbol>
+      <symbol id="i-bat" viewBox="0 0 24 24">
+        <path
+          d="m5 20-2-2a2 2 0 0 1 0-3L13 5l6 6L9 21a2.8 2.8 0 0 1-4-1Z"
+          fill="currentColor"
+          stroke="none"
+        />
+        <path d="m15 9 7-7" stroke-width="3" />
+        <circle cx="19" cy="19" r="2.5" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-ball" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M4 7q11 2 13 13M7 4q11 2 13 13" />
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M3 5v5h5M3.5 10a9 9 0 1 1 2 8M12 7v5l4 2" /></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" /></symbol>
+      <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5" /></symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24">
+        <path d="M2 9h4l6-5v16l-6-5H2ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
+      </symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2Zm14 0 6 6m0-6-6 6" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l13-8Z" /></symbol>
+      <symbol id="tide" viewBox="0 0 100 112">
+        <path
+          fill="#0d2454"
+          stroke="#a7dbff"
+          stroke-width="2.5"
+          d="M50 3 95 18 90 68Q81 92 50 108 18 92 10 68L5 18Z"
+        />
+        <path fill="#1363ef" d="M50 9 89 22 84 66Q75 88 50 101 22 85 16 66L11 22Z" />
+        <path fill="#071f54" d="M50 15 84 26 79 63Q70 84 50 95 27 82 21 63L16 26Z" />
+        <path
+          fill="#29c4ff"
+          d="M8 53C27 64 24 26 55 27Q79 26 84 52C69 36 52 46 62 59L84 55C64 74 36 85 8 53"
+        />
+        <path
+          fill="white"
+          d="M7 46C33 56 28 14 62 24Q76 27 83 44 52 20 41 53L51 47Q45 64 19 57L29 63Q15 61 7 46"
+        />
+        <path fill="#167bf4" d="M15 53Q42 79 93 46C78 66 57 70 38 78L46 72Q21 69 15 53" />
+        <path fill="#b4f7ff" d="M27 63Q58 71 92 48 57 76 27 63M44 83 72 70 51 89Z" />
+      </symbol>
+      <symbol id="fire" viewBox="0 0 100 112">
+        <path
+          fill="#4c1928"
+          stroke="#ffd69b"
+          stroke-width="2.5"
+          d="M50 3 95 18 90 68Q81 92 50 108 18 92 10 68L5 18Z"
+        />
+        <path fill="#ff6927" d="M50 9 89 22 84 66Q75 88 50 101 22 85 16 66L11 22Z" />
+        <path fill="#6b1220" d="M50 15 84 26 79 63Q70 84 50 95 27 82 21 63L16 26Z" />
+        <path fill="#ee3128" d="M48 94Q11 79 19 42L31 54Q30 33 51 9 50 30 67 43L72 30Q95 74 48 94" />
+        <path fill="#ff8d14" d="M49 93Q20 74 28 54L37 63Q33 43 51 23 48 36 64 53L73 43Q78 76 49 93" />
+        <path fill="#ffe354" d="M51 93Q31 81 36 65L44 71Q40 58 51 42 53 55 62 63L68 56Q71 79 51 93" />
+        <path fill="#fff8c8" d="M51 92Q40 80 53 62 54 69 59 74 60 84 51 92" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap toolbar">
+        <div class="brand"><img src="/icon.svg" alt="" />Krik<span>buzz</span></div>
+        <div class="tools">
+          <button id="login" class="primary">
+            <svg><use href="#i-user" /></svg><span>Sign in</span>
+          </button>
+          <button id="alerts" class="icon" aria-label="Wicket alerts" title="Wicket alerts" hidden>
+            <svg><use href="#i-bell" /></svg>
+          </button>
+          <button id="theme" class="icon" aria-label="Dark mode" title="Dark mode">
+            <svg><use href="#i-moon" /></svg>
+          </button>
+        </div>
+        <nav class="primary-nav" aria-label="Main">
+          <button id="home" aria-current="page">Match centre</button>
+          <button id="results">Results</button>
+          <button id="leaders">Leaderboard</button>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <h1 class="sr">Krikbuzz Live · Mumbai Tide vs Delhi Fire</h1>
+      <section id="hero" class="stadium" aria-label="Simulated T10 match">
+        <div class="theatre-title"><img src="/icon.svg" alt="" />Krikbuzz <span>Stadium view</span></div>
+        <div class="arena">
+          <div id="world" aria-hidden="true">
+            <canvas id="playfield" width="1860" height="846"></canvas>
+          </div>
+          <div class="display">
+            <div class="fixture">
+              <span role="status" id="status">Connecting</span><span>T10 Simulation</span
+              ><span id="fixture"></span>
+            </div>
+
+            <div id="score" class="sides pending">
+              <div class="team home">
+                <svg class="crest"><use href="#tide" /></svg>
+                <div>
+                  <h2>Mumbai Tide</h2>
+                  <b id="mumbai">–</b><span id="mumbaiOvers">Loading</span>
+                </div>
+              </div>
+              <div class="vs">VS</div>
+              <div class="team away">
+                <svg class="crest"><use href="#fire" /></svg>
+                <div>
+                  <h2>Delhi Fire</h2>
+                  <b id="delhi">–</b><span id="delhiOvers">Loading</span>
+                </div>
+              </div>
+            </div>
+            <div id="equation">Waiting for the first delivery…</div>
+          </div>
+          <div id="callout" aria-hidden="true" hidden></div>
+          <div class="stadium-tools">
+            <button id="mode">
+              <svg><use href="#i-card" /></svg><span>Compact</span>
+            </button>
+            <div>
+              <button id="motion" class="icon" title="Pause animation" aria-label="Pause animation">
+                <svg><use href="#i-pause" /></svg>
+              </button>
+              <button id="audio" class="icon" title="Turn on crowd sound" aria-label="Turn on crowd sound">
+                <svg><use href="#i-mute" /></svg>
+              </button>
+              <button id="expand" class="icon" title="Expand stadium" aria-label="Expand stadium">
+                <svg><use href="#i-expand" /></svg>
+              </button>
+            </div>
+          </div>
+          <button class="icon" id="share" aria-label="Share score" title="Share score" disabled>
+            <svg><use href="#i-share" /></svg>
+          </button>
+        </div>
+        <div id="strip">
+          <div id="rates"></div>
+          <div class="over-line">
+            <span id="over"></span>
+            <div id="badges"></div>
+            <strong id="overRuns"></strong>
+          </div>
+        </div>
+        <div id="ticker">
+          <small id="ticker-meta"></small>
+          <p id="ticker-line"></p>
+        </div>
+      </section>
+      <div class="grid">
+        <div class="left">
+          <article class="centre">
+            <nav id="views" aria-label="Match views">
+              <button aria-pressed="true" aria-controls="live">
+                <svg><use href="#i-live" /></svg>Live feed
+              </button>
+              <button aria-pressed="false" aria-controls="card">
+                <svg><use href="#i-card" /></svg>Scorecard
+              </button>
+              <button aria-pressed="false" aria-controls="stats">
+                <svg><use href="#i-stats" /></svg>Analysis
+              </button>
+              <button aria-pressed="false" aria-controls="chat">
+                <svg><use href="#i-chat" /></svg>Fan chat
+              </button>
+            </nav>
+            <div id="live"><div id="players" class="loading"></div></div>
+            <div id="card" hidden>
+              <div class="padded"><button id="switch" class="chipAlt">Previous innings</button></div>
+              <div id="full"></div>
+            </div>
+            <div id="stats" hidden></div>
+            <div id="chat" hidden>
+              <h2>Fan chat</h2>
+              <div id="log" role="log" aria-label="Fan messages"></div>
+              <form id="talk">
+                <input
+                  aria-label="Chat message"
+                  maxlength="300"
+                  placeholder="Join the conversation"
+                  required
+                /><button class="primary">Send</button>
+              </form>
+              <small>Keep it friendly. Up to five messages every ten seconds.</small>
+            </div>
+          </article>
+          <article id="commentary">
+            <div class="block-heading">
+              <h2>Ball by ball</h2>
+              <select id="filter" aria-label="Filter deliveries">
+                <option value="all">All balls</option>
+                <option value="key">Highlights</option>
+                <option value="boundary">Boundaries</option>
+                <option value="out">Wickets</option>
+              </select>
+            </div>
+            <div
+              id="feed"
+              tabindex="0"
+              role="region"
+              aria-label="Ball-by-ball commentary"
+              class="loading"
+            ></div>
+          </article>
+        </div>
+        <aside>
+          <article class="assistant">
+            <h2>
+              <svg><use href="#i-star" /></svg>Ask Krikbuzz
+            </h2>
+            <div id="answer" role="status">Ask a question about this innings.</div>
+            <form id="ask">
+              <input aria-label="Question" maxlength="200" placeholder="Ask about the match…" required />
+              <button
+                type="button"
+                class="icon"
+                id="voice"
+                aria-label="Ask by voice"
+                title="Voice question"
+                hidden
+              >
+                <svg><use href="#i-mic" /></svg>
+              </button>
+              <button class="primary icon" aria-label="Ask" title="Ask">
+                <svg><use href="#i-send" /></svg>
+              </button>
+            </form>
+            <div class="suggestions">
+              <button class="chip">Top scorer</button><button class="chip">Last over</button
+              ><button class="chip">Extras</button>
+            </div>
+            <small id="privacy" hidden></small>
+          </article>
+          <article class="predict">
+            <h2>
+              <svg><use href="#i-target" /></svg>Predict the over
+            </h2>
+            <p id="next">Waiting for the match…</p>
+            <div id="choices">
+              <button disabled>0-5</button><button disabled>6-10</button><button disabled>11+</button>
+            </div>
+            <p id="pick" role="status"></p>
+            <div class="hint">10 pts for exact <span>·</span> 3 for adjacent</div>
+            <button id="my-picks" class="link" hidden>
+              My predictions <svg><use href="#i-arrow" /></svg>
+            </button>
+          </article>
+          <article class="leaders">
+            <div class="block-heading">
+              <h2>
+                <svg><use href="#i-cup" /></svg>Leaderboard
+              </h2>
+              <button id="showAll" class="link">
+                View all <svg><use href="#i-arrow" /></svg>
+              </button>
+            </div>
+            <div id="rank">Loading…</div>
+          </article>
+          <article id="summary" hidden></article>
+        </aside>
+      </div>
+      <footer><span>Simulated T10 series</span><span id="time"></span></footer>
+    </main>
+    <dialog id="account" aria-labelledby="auth-title">
+      <form id="auth">
+        <div class="block-heading">
+          <h2 id="auth-title">Fan account</h2>
+          <button type="button" id="close" class="icon" aria-label="Close">
+            <svg><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <p>Sign in to predict runs, chat and follow your points.</p>
+        <label>Email<input id="email" type="email" required autocomplete="email" maxlength="200" /></label>
+        <label
+          >Password<input
+            id="password"
+            type="password"
+            minlength="6"
+            maxlength="200"
+            required
+            autocomplete="current-password"
+            placeholder="At least 6 characters"
+        /></label>
+        <button class="primary" value="login">Sign in</button>
+        <label
+          >New here? Choose a display name<input
+            id="name"
+            placeholder="Name for signup"
+            maxlength="40"
+            autocomplete="nickname"
+        /></label>
+        <button value="signup">Create account</button><output role="alert"></output>
+      </form>
+    </dialog>
+    <dialog id="sheet" aria-labelledby="sheet-title">
+      <div class="block-heading">
+        <h2 id="sheet-title"></h2>
+        <button class="icon" id="dismiss" aria-label="Close">
+          <svg><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <div id="sheet-body"></div>
+    </dialog>
+    <div id="error" role="alert"></div>
+    <div id="notice" role="status"></div>
+    <div class="sr" id="announcement" role="status"></div>
+    <noscript>Krikbuzz needs JavaScript to display live scores.</noscript>
+  </body>
+</html>

@@ -1,6 +1,10 @@
 import asyncio
+from collections import OrderedDict, deque
+from weakref import WeakValueDictionary
+from match_views import recent_innings, results, personal_picks
 import alerts
 import hashlib
+import logging
 import hmac
 import json
 import os
@@ -18,7 +22,47 @@ from provider import status
 ROOT = Path(__file__).parent
 reply = web.json_response
 clients = set()
-locks = {}
+locks = WeakValueDictionary()
+
+
+class Quotas:
+    """Bound both request volume and retained peer data in the single worker."""
+
+    def __init__(self):
+        self.windows = OrderedDict()
+
+    def allow(self, key, limit, seconds=60):
+        now = time.monotonic()
+        window = self.windows.setdefault(key, deque())
+        self.windows.move_to_end(key)
+        if len(self.windows) > 4096:
+            self.windows.popitem(last=False)
+        while window and window[0] <= now - seconds:
+            window.popleft()
+        if len(window) >= limit:
+            return False
+        window.append(now)
+        return True
+
+
+quotas_key = web.AppKey("quotas", Quotas)
+
+
+async def headers(req, response):
+    response.headers.update(
+        {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
+            "connect-src 'self'",
+        }
+    )
+    if req.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    elif req.path in ("/", "/sw.js"):
+        response.headers["Cache-Control"] = "no-cache"
 
 
 def check(ok, status=400, message="Invalid request"):
@@ -40,14 +84,24 @@ async def errors(request, handler):
             403,
             "Origin denied",
         )
+        action = request.match_info.get("action")
+        if action in ("signup", "login", "ask"):
+            group, limit = ("ask", 60) if action == "ask" else ("auth", 30)
+            check(
+                request.app[quotas_key].allow((group, request.remote), limit),
+                429,
+                "Too many requests. Try again in a minute.",
+            )
         return await handler(request)
+    except web.HTTPRequestEntityTooLarge:
+        return reply({"error": "Request too large"}, status=413)
     except web.HTTPBadRequest as e:
         return web.Response(
             status=int(e.headers.get("X-Status", 400)),
             text=e.text,
             content_type="application/json",
         )
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         return reply({"error": "Invalid input"}, status=400)
 
 
@@ -76,6 +130,13 @@ def board():
 
 
 def publish(event):
+    if not clients:
+        return
+    # Every subscriber receives the same immutable JSON, serialized once.
+    frame = (
+        event.get("seq") if event["type"] == "ball" else None,
+        json.dumps(event, separators=(",", ":")),
+    )
     for queue in clients.copy():
         if queue.full():
             clients.remove(queue)
@@ -83,7 +144,7 @@ def publish(event):
                 queue.get_nowait()
             queue.put_nowait(None)
         else:
-            queue.put_nowait(event)
+            queue.put_nowait(frame)
 
 
 def tick():
@@ -210,6 +271,15 @@ def exclusive(path):
     return handle
 
 
+def watch(task):
+    if not task.cancelled() and task.exception() is not None:
+        logging.getLogger("krikbuzz").error(
+            "worker_failed task=%s exception=%s",
+            task.get_name(),
+            type(task.exception()).__name__,
+        )
+
+
 async def lifetime(app):
     global db, last, session, wake, summaries, login_slots, wickets, push_key
     path = os.getenv("DB_PATH", "match.db")
@@ -225,8 +295,14 @@ async def lifetime(app):
     login_slots = asyncio.Semaphore(3)
     session = ClientSession()
     tick()
-    tasks = [asyncio.create_task(f()) for f in (simulate, worker, summarize)]
-    tasks.append(asyncio.create_task(alerts.send_loop(db, wickets, secret)))
+    tasks = [
+        asyncio.create_task(f(), name=f.__name__) for f in (simulate, worker, summarize)
+    ]
+    tasks.append(
+        asyncio.create_task(alerts.send_loop(db, wickets, secret), name="push")
+    )
+    for task in tasks:
+        task.add_done_callback(watch)
     try:
         yield
     finally:
@@ -248,6 +324,7 @@ def cursor(req):
 async def socket(req):
     check(req.query.get("matchId") == "demo", 404, "Unknown match")
     since = cursor(req)
+    check(since <= last["seq"], 409, "Refresh the match snapshot")
     ws = web.WebSocketResponse(heartbeat=20, max_msg_size=2048)
     await ws.prepare(req)
     queue = asyncio.Queue(2048)
@@ -267,16 +344,21 @@ async def socket(req):
             if event is None:
                 await ws.close(code=1013)
                 return
-            if event["type"] == "ball":
-                if event["seq"] <= position:
+            seq, payload = event
+            if seq is not None:
+                if seq <= position:
                     continue
-                position = event["seq"]
-            await ws.send_json(event)
+                position = seq
+            await ws.send_str(payload)
 
     task = asyncio.create_task(send())
+    controls = Quotas()
     try:
         async for frame in ws:
             try:
+                if not controls.allow("alerts", 12):
+                    await ws.close(code=1008)
+                    break
                 message = frame.json()
                 if message.get("type") != "alerts":
                     raise ValueError
@@ -311,6 +393,8 @@ async def socket(req):
 def field(body, key, limit=200):
     value = body.get(key)
     check(isinstance(value, str) and value.strip() and len(value) <= limit)
+    check("\x00" not in value)
+    value.encode("utf-8")
     return value.strip() if key != "password" else value
 
 
@@ -330,8 +414,8 @@ async def auth(data, signup):
             "Please choose a different display name",
         )
     else:
-        check(row, 401, "Invalid credentials")
-        uid, name, stored, role = row
+        # Spend the same password hashing work for unknown email addresses.
+        uid, name, stored, role = row or (None, None, "0" * 160, None)
     salt = secrets.token_hex(16) if signup else stored[:32]
     digest = (
         salt
@@ -353,7 +437,9 @@ async def auth(data, signup):
             except sqlite3.IntegrityError:
                 check(False, 409, "Email already registered")
         else:
-            check(hmac.compare_digest(stored, digest), 401, "Invalid credentials")
+            check(
+                hmac.compare_digest(stored, digest) and row, 401, "Invalid credentials"
+            )
         db.execute("DELETE FROM sessions WHERE expires<?", (time.time(),))
         db.execute(
             "INSERT INTO sessions VALUES(?,?,?)",
@@ -362,6 +448,20 @@ async def auth(data, signup):
     return reply(
         dict(token=token, user=dict(id=uid, name=name, email=email, role=role))
     )
+
+
+def identity(req):
+    token = req.headers.get("Authorization", "")
+    check(token.startswith("Bearer "), 401, "Please sign in")
+    digest = hashlib.sha256(token[7:].encode()).hexdigest()
+    user = one(
+        """SELECT uid,name,role FROM sessions JOIN users ON users.id=uid
+           WHERE token=? AND expires>?""",
+        digest,
+        time.time(),
+    )
+    check(user, 401, "Please sign in")
+    return digest, user
 
 
 async def api(req):
@@ -379,12 +479,20 @@ async def api(req):
                     "SELECT name,text FROM chat JOIN users ON users.id=uid ORDER BY chat.id DESC LIMIT 30"
                 )
             ]
-            return reply(
+            extra = {}
+            if "since" in req.query:
+                row = one("SELECT data FROM balls WHERE seq=?", cursor(req))
+                extra["cursorTime"] = unpack(row[0])["timestamp"] if row else None
+            if req.query.get("view") == "centre":
+                extra["balls"] = recent_innings(db, last["innings"])
+                extra["leaderboard"] = board()
+            response = reply(
                 [
                     dict(
+                        **extra,
                         id="demo",
                         status="live",
-                        serverTime=int(time.time()*1000),
+                        serverTime=int(time.time() * 1000),
                         state=last,
                         chat=messages[::-1],
                         ai=bool(os.getenv("AI_KEY")),
@@ -394,6 +502,14 @@ async def api(req):
                     )
                 ]
             )
+            if "balls" in extra:
+                response.enable_compression()
+            return response
+        if action == "results":
+            return reply({"results": results(db, last)})
+        if action == "picks":
+            _, (uid, _, _) = identity(req)
+            return reply({"picks": personal_picks(db, uid)})
         if action == "balls":
             return await stream_history(req, cursor(req))
         return reply(dict(leaderboard=board()))
@@ -405,16 +521,18 @@ async def api(req):
     if action == "ask":
         question = field(data, "question")
         snapshot = innings_rows(last["innings"])
-        return reply(dict(answer=await ask(session, question, snapshot)))
-    token = req.headers.get("Authorization", "")
-    user = one(
-        """SELECT uid,name,role FROM sessions JOIN users ON users.id=uid
-                  WHERE token=? AND expires>?""",
-        hashlib.sha256(token[7:].encode()).hexdigest(),
-        time.time(),
-    )
-    check(token.startswith("Bearer ") and user, 401, "Please sign in")
-    uid, name, role = user
+        return reply(
+            dict(
+                answer=await ask(session, question, snapshot),
+                innings=snapshot[-1]["innings"],
+                seq=snapshot[-1]["seq"],
+            )
+        )
+    digest, (uid, name, role) = identity(req)
+    if action == "logout":
+        with db:
+            db.execute("DELETE FROM sessions WHERE token=?", (digest,))
+        return reply({"signedOut": True})
     if action == "simulate":
         check(role == "admin", 403, "Admin only")
         return reply(tick())
@@ -462,19 +580,26 @@ async def page(req):
 
 def create_app():
     app = web.Application(middlewares=[errors], client_max_size=8192)
+    app[quotas_key] = Quotas()
+    app.on_response_prepare.append(headers)
     app.cleanup_ctx.append(lifetime)
     app.router.add_get("/ws", socket)
-    for path in ("health", "matches", "matches/demo/{action:balls|leaderboard}"):
+    for path in (
+        "health",
+        "matches",
+        "matches/demo/{action:balls|leaderboard|results|picks}",
+    ):
         app.router.add_get("/api/" + path, api)
     for path in (
-        "auth/{action:signup|login}",
+        "auth/{action:signup|login|logout}",
         "matches/demo/{action:predictions|chat|ask|simulate}",
     ):
         app.router.add_post("/api/" + path, api)
 
     app.router.add_get("/", page)
     app.router.add_get(
-        "/{file:app.js|style.css|sw.js|manifest.webmanifest|icon.svg}", page
+        r"/{file:app\.js|stats\.js|style\.css|sw\.js|manifest\.webmanifest|icon\.svg|inter\.woff2|stadium\.webp|stands\.webp|stadium\.js|crowd\.mp3|cheer\.mp3}",
+        page,
     )
     return app
 

@@ -56,6 +56,9 @@ async def main():
         )
         print("Provider counters", after["provider"])
         if os.getenv("REQUIRE_AI") == "1":
+            # Exact questions are answered locally. Exercise remote routing too.
+            await c.post(root + "ask", json={"question": "Which batter leads?"})
+            after = await state()
             old = first["provider"]["accepted"]
             current = after["provider"]["accepted"]
             assert after["provider"]["configured"]

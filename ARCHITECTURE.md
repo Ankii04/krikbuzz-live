@@ -1,8 +1,21 @@
 # Engineering walkthrough
 
+## From a delivery to the stadium screen
+
+1. The clock or the existing administrator endpoint calls `tick`. The transaction records the delivery and settles any affected predictions.
+2. After commit, the server creates one JSON string per broadcast. Every live socket has a bounded queue containing a sequence and a reference to that string. Replay reads the journal separately through a fixed watermark.
+3. The browser updates the score from the accepted record. `stats.js` computes batting, bowling, rates, stands and the chart. The commentary worker can replace one line without rebuilding tables.
+4. `stadium.js` projects illustrative players and a procedural ball onto a 2D canvas from a fixed stand camera. The server determines outcome, batter, bowler, innings, wickets and over. The client chooses field positions and shot arcs for the animation. A delayed commentary frame never starts a second animation.
+5. Pausing stops the canvas and sound. The scoreboard stays connected. The same applies to compact mode and a background tab. A disconnected page keeps the last score and timestamp. It resumes from a checked cursor on reconnect.
+6. The media, interface and font load from the same origin. The service worker caches the shell, including both stadium images. It excludes private APIs and optional audio. The browser stores the two-innings snapshot separately in local storage and keeps the bearer in tab session storage.
+
+## Match history and account state
+
+`match_views.py` reads the two latest innings through the existing index. Recent results use the last ball of each innings in up to ten completed pairs in one query. Picks use the authenticated ID and existing composite key. There is no new schema, writer, database copy or remote score source. Deleting the hash of the presented session on logout leaves a fan's other sessions intact.
+
 ## What happens when a fan reconnects?
 
-The last accepted ball sequence lives with the browser's cached scorecard. It survives a reload. A fresh visitor fetches the most recent 300 deliveries for fast first paint. On reconnect the browser supplies its actual cursor. The event loop registers the outbound queue and reads the high-water sequence without yielding. Writes after that point enter the queue. The server reads ascending batches of at most 128 through that watermark. A ready frame marks the handoff. The sender discards old ball sequences. The UI ignores repeats and reconnects on gaps. Commentary updates reference the ball, never advance its cursor and can be refreshed from history.
+The last accepted ball sequence lives with the browser's cached scorecard. It survives a reload when browser storage is available. The first page request uses a compressed centre snapshot with the current and immediately preceding innings and a leaderboard. A saved cursor is checked against the journal timestamp. A missing record, mismatched timestamp or a gap longer than one innings triggers a fresh snapshot. On reconnect the browser supplies its actual cursor. The event loop registers the outbound queue and reads the high-water sequence without yielding. Writes after that point enter the queue. The server reads ascending batches of at most 128 through that watermark. A ready frame marks the handoff. The sender discards old ball sequences. The UI ignores repeats and reconnects on gaps. Commentary updates reference the ball, never advance its cursor and can be refreshed from history.
 
 ```mermaid
 flowchart LR
@@ -43,7 +56,7 @@ erDiagram
   BALLS { int seq PK string data string line }
 ```
 
-Ball JSON holds the innings number, teams, score, strike, legal count, event and timestamp. An expression index locates innings. NULL line acts as a durable work queue. Picks settle by innings and one-based over. In a multi-match service include match ID in every event and prediction key.
+Ball JSON holds the innings number, teams, score, strike, legal count, event and timestamp. The composite innings_seq index locates innings. NULL line acts as a durable work queue. Picks settle by innings and one-based over. In a multi-match service include match ID in every event and prediction key.
 
 ## How do you prevent invented statistics?
 
@@ -64,7 +77,7 @@ flowchart TD
   Moderation --> Accept[Store allowed chat only]
 ```
 
-Ask maps questions to a closed set of statistics. Groq can classify paraphrases with matching subject keywords. An exact grammar takes precedence. User SQL is never accepted. Every supported answer is computed in Python, with the innings and inclusive evidence range. Ties return the first joint leader. Last five uses up to five completed overs. No completed over, unavailable chase target or unknown question returns a refusal. A small trigram model learns transitions from five original lines. Generation must include each role and event once. Groq generates a restricted three-slot commentary pattern. The validator checks syntax before caching by delivery style (boundary/wicket or routine) for 30 minutes. Every event is rendered separately from its own recorded facts. Two attempts with a 1.7 s timeout, 12 attempts per rolling minute and a provider cooldown bound external work. The worker runs independently. Moderation uses lexical rules and token likelihood ratios from small labeled word lists. It falls back to local screening on remote errors. It can miss obfuscation and misread banter. Evaluate more languages and measure false positives before general release.
+Ask maps questions to a closed set of statistics. A grammar match returns locally without an inference request, even when a key is set. Groq can classify paraphrases with matching subject keywords. An exact grammar takes precedence. User SQL is never accepted. Every supported answer is computed in Python, with the innings and inclusive evidence range. Ties return the first joint leader. Last five uses up to five completed overs. No completed over, unavailable chase target or unknown question returns a refusal. A small trigram model learns transitions from five original lines. Generation must include each role and event once. Groq generates a restricted three-slot commentary pattern. The validator checks syntax before caching by delivery style (boundary/wicket or routine) for 30 minutes. Every event is rendered separately from its own recorded facts. Two attempts with a 1.7 s timeout, 12 attempts per rolling minute and a provider cooldown bound external work. The worker runs independently. Moderation uses lexical rules and token likelihood ratios from small labeled word lists. It falls back to local screening on remote errors. It can miss obfuscation and misread banter. Evaluate more languages and measure false positives before general release.
 
 ## What breaks first at 100,000 fans?
 
@@ -77,7 +90,7 @@ Estimate only. At 64 KiB per idle socket and 1 KiB combined delivery and comment
 |10,000|625|4.07|
 |100,000|6250|40.69|
 
-File descriptors, per-socket serialization, event-loop fan-out and slow clients are likely limits before ordinary score writes. A reconnect storm changes the bottleneck to reads and egress. Measure queue depth, event-loop lag, p99 commit-to-receipt time and open descriptors. Pre-serialize once per event, page replay and cap outbound bytes. Partition PostgreSQL history with a match/seq index and elect one writer per match. Use an outbox to publish committed sequence hints via Redis to sharded gateways. Re-read gaps from storage after subscription loss. Keep chat quotas atomic across gateways and isolate model workers. Redis alone cannot recover missed events.
+File descriptors, per-socket serialization, event-loop fan-out and slow clients are likely limits before ordinary score writes. A reconnect storm changes the bottleneck to reads and egress. Measure queue depth, event-loop lag, p99 commit-to-receipt time and open descriptors. Live broadcasts share one serialized JSON string. Replay remains paged. Add outbound byte budgets before large-scale operation. Partition PostgreSQL history with a match/seq index and elect one writer per match. Use an outbox to publish committed sequence hints via Redis to sharded gateways. Re-read gaps from storage after subscription loss. Keep chat quotas atomic across gateways and isolate model workers. Redis alone cannot recover missed events.
 
 
 ## Notifications and innings recap

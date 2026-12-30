@@ -76,6 +76,11 @@ def register(db, uid, sub, enabled):
     except (TypeError, ValueError, KeyError, AttributeError):
         return False
     with db:
+        owner = db.execute(
+            "SELECT uid FROM subscriptions WHERE endpoint=?", (endpoint,)
+        ).fetchone()
+        if owner and owner[0] != uid:
+            return False
         db.execute(
             "DELETE FROM subscriptions WHERE endpoint=? AND uid=?", (endpoint, uid)
         )
@@ -125,7 +130,7 @@ async def send_loop(db, queue, key):
             chunk = targets[start : start + 8]
             results = await asyncio.gather(
                 *(asyncio.to_thread(deliver, sub, key, body) for _, sub in chunk),
-                return_exceptions=True
+                return_exceptions=True,
             )
             with db:
                 for (endpoint, _), gone in zip(chunk, results):

@@ -5,7 +5,8 @@ import time
 
 Path("media").mkdir(exist_ok=True)
 with sync_playwright() as p:
-    browser = p.chromium.launch(channel="chrome", headless=True)
+    executable = os.getenv("BROWSER_PATH")
+    browser = p.chromium.launch(executable_path=executable, headless=True)
     ctx = browser.new_context(
         viewport={"width": 1280, "height": 900}, record_video_dir="media"
     )
